@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
-const execAsync = promisify(exec);
+
+const execFileAsync = promisify(execFile);
+const PUBLIC_DIR = path.resolve(process.cwd(), "public");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,14 +15,23 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { audioPath, trimStart, trimEnd, wordTimingsData } = body;
 
-    if (!audioPath || trimStart === undefined || trimEnd === undefined) {
+    if (!audioPath || typeof audioPath !== "string" || trimStart === undefined || trimEnd === undefined) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    // Resolve the audio path
-    let absoluteAudioPath = audioPath;
-    if (!path.isAbsolute(audioPath)) {
-      absoluteAudioPath = path.join(process.cwd(), "public", audioPath);
+    const startNum = Number(trimStart);
+    const endNum = Number(trimEnd);
+    if (!Number.isFinite(startNum) || !Number.isFinite(endNum) || startNum < 0 || endNum <= startNum) {
+      return NextResponse.json({ error: "Invalid trim range" }, { status: 400 });
+    }
+
+    // Resolve and restrict the audio path strictly within the public directory
+    const absoluteAudioPath = path.isAbsolute(audioPath)
+      ? path.resolve(audioPath)
+      : path.resolve(PUBLIC_DIR, audioPath.replace(/^[/\\]+/, ""));
+
+    if (!absoluteAudioPath.startsWith(PUBLIC_DIR + path.sep)) {
+      return NextResponse.json({ error: "Invalid audio path" }, { status: 400 });
     }
 
     // Verify audio file exists
@@ -30,31 +41,34 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Audio file not found" }, { status: 404 });
     }
 
-    const uploadsDir = path.join(process.cwd(), "public", "render-assets", "trimmed-audio");
+    const uploadsDir = path.join(PUBLIC_DIR, "render-assets", "trimmed-audio");
     await fs.mkdir(uploadsDir, { recursive: true });
 
     const trimmedFilename = `trimmed-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`;
     const trimmedAbsolutePath = path.join(uploadsDir, trimmedFilename);
 
-    // Build FFmpeg command for trimming
-    const duration = trimEnd - trimStart;
-    const ffmpegArgs = [
-      "ffmpeg", "-y",
-      "-i", `"${absoluteAudioPath}"`,
-      "-ss", String(trimStart),
-      "-t", String(duration),
-      "-c:a", "libmp3lame", "-q:a", "2",
-      `"${trimmedAbsolutePath}"`
-    ].join(" ");
-
-    await execAsync(ffmpegArgs);
+    const duration = endNum - startNum;
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      absoluteAudioPath,
+      "-ss",
+      String(startNum),
+      "-t",
+      String(duration),
+      "-c:a",
+      "libmp3lame",
+      "-q:a",
+      "2",
+      trimmedAbsolutePath,
+    ]);
 
     // Shift word timings by trimStart
     let updatedWordTimings = null;
     if (wordTimingsData) {
       updatedWordTimings = JSON.parse(JSON.stringify(wordTimingsData));
       if (updatedWordTimings.verses) {
-        const trimStartMs = trimStart * 1000;
+        const trimStartMs = startNum * 1000;
         for (const ayah in updatedWordTimings.verses) {
           const words = updatedWordTimings.verses[ayah].words || [];
           for (const word of words) {
@@ -75,6 +89,6 @@ export async function POST(req: Request) {
     });
   } catch (error: any) {
     console.error("[Trim Audio] Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: error.message || "Trim failed" }, { status: 500 });
   }
 }

@@ -54,6 +54,7 @@ frontend/public/renders/temp_video/
 **/frontend/public/renders/temp_video/
 backend/.pytest_cache/
 **/backend/.pytest_cache/
+**/.ruff_cache/
 backend/ffmpeg/
 **/backend/ffmpeg/
 temp_api.json

@@ -437,7 +437,10 @@ export default function VideoCreatorForm() {
 
         const applyRes = await fetch("/api/segmentation/apply", {
           method: "POST",
-          body: JSON.stringify(pendingSegmentationData),
+          body: JSON.stringify({
+            items: pendingSegmentationData,
+            isPuaFont: selectedArabicFont === "mushaf_pua",
+          }),
           headers: { "Content-Type": "application/json" },
         });
 
@@ -619,11 +622,47 @@ export default function VideoCreatorForm() {
     }
   };
 
+  const selectedSurahId = selectedSurah?.id;
+
+  // Reset stale segmentation when surah, verse range, font mode, or translation changes
   useEffect(() => {
-    if (selectedSurah) {
-      fetchSurahTranslations(selectedSurah.id);
+    setPendingSegmentationData([]);
+  }, [selectedSurah, startVerse, endVerse, selectedArabicFont, selectedTranslation.id]);
+
+  // Keep backend surah data in sync whenever selectedSurah changes (whether from dropdown or search)
+  useEffect(() => {
+    if (!selectedSurahId) {
+      setSelectedApiSurah(null);
+      return;
     }
-  }, [selectedSurah?.id, selectedTranslation.id, fetchSurahTranslations]);
+    let cancelled = false;
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL || "/backend";
+    fetch(`${baseUrl}/surahs/${selectedSurahId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled) setSelectedApiSurah(data);
+      })
+      .catch(() => {
+        if (!cancelled) setSelectedApiSurah(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSurahId]);
+
+  useEffect(() => {
+    if (selectedSurahId) {
+      fetchSurahTranslations(selectedSurahId);
+    }
+  }, [selectedSurahId, selectedTranslation.id, fetchSurahTranslations]);
+
+  useEffect(() => {
+    return () => {
+      if (bgPreview && bgPreview.startsWith("blob:")) {
+        URL.revokeObjectURL(bgPreview);
+      }
+    };
+  }, [bgPreview]);
 
   const handleStartVerseChange = (verse: number | string) => {
     let num = Number(verse);
@@ -649,7 +688,6 @@ export default function VideoCreatorForm() {
   };
 
   const handleAddNextVerse = () => {
-    if (!selectedSurah || endVerse === null) return;
     if (!selectedSurah || endVerse === null || startVerse === null) return;
     
     // Check limit before adding
@@ -799,6 +837,7 @@ export default function VideoCreatorForm() {
               ayah: verse.id,
               translation,
               arabicWordCount,
+              isPuaFont: selectedArabicFont === "mushaf_pua",
             }),
           });
 

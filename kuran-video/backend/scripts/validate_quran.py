@@ -4,7 +4,7 @@ Kuran Nuru — Quran Data Validation Script
 Run this inside the Docker backend container to validate the seeded database.
 
 Usage:
-    docker compose exec backend python validate_quran.py
+    docker compose exec -T backend python scripts/validate_quran.py
 
 Output:
     Prints a human-readable validation report and writes validation_report.json
@@ -12,10 +12,17 @@ Output:
 
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
+
+APP_ROOT = str(Path(__file__).resolve().parents[1])
+if APP_ROOT not in sys.path:
+    sys.path.insert(0, APP_ROOT)
+
 from sqlalchemy.orm import Session
-from app.database import SessionLocal
+
 from app import models
+from app.database import SessionLocal
 
 # ── Known authoritative constants ─────────────────────────────────────────────
 EXPECTED_SURAH_COUNT = 114
@@ -32,8 +39,8 @@ EXPECTED_AYAH_COUNTS = [
     14, 11, 11, 18, 12, 12, 30, 52, 52, 44,
     28, 28, 20, 56, 40, 31, 50, 40, 46, 42,
     29, 19, 36, 25, 22, 17, 19, 26, 30, 20,
-    15, 21, 11, 8, 8, 5, 5, 8, 8, 11,
-    11, 8, 3, 9, 5, 4, 5, 3, 6, 3,
+    15, 21, 11, 8, 8, 19, 5, 8, 8, 11,
+    11, 8, 3, 9, 5, 4, 7, 3, 6, 3,
     5, 4, 5, 6,
 ]
 
@@ -63,7 +70,7 @@ def validate(db: Session) -> dict:
 
     print("=" * 60)
     print("Kuran Nuru Quran Data Validation")
-    print(f"Run at: {datetime.utcnow().isoformat()}Z")
+    print(f"Run at: {datetime.now(timezone.utc).isoformat()}")
     print("=" * 60)
 
     # ── 1. Surah count ────────────────────────────────────────────────────────
@@ -129,10 +136,10 @@ def validate(db: Session) -> dict:
     check("All juz_number values in 1–30", invalid_juz == 0, f"{invalid_juz} out-of-range values")
 
     # ── 9. Sajdah markers ────────────────────────────────────────────────────
-    sajdah_db = set(
+    sajdah_db = {
         (a.surah_id, a.ayah_number)
         for a in db.query(models.Ayah).filter(models.Ayah.sajdah.is_(True)).all()
-    )
+    }
     known_set = set(KNOWN_SAJDAH)
     missing_sajdah = known_set - sajdah_db
     extra_sajdah = sajdah_db - known_set
@@ -185,7 +192,7 @@ def validate(db: Session) -> dict:
         print(f"  {icon} {c['check']}: {c['detail']}")
 
     report = {
-        "run_at": datetime.utcnow().isoformat() + "Z",
+        "run_at": datetime.now(timezone.utc).isoformat(),
         "source": "Local quran.json + api.alquran.cloud/v1/quran/tr.yazir",
         "validation_reference": "Tanzil.net — Standard Uthmani Quran counts",
         "summary": {

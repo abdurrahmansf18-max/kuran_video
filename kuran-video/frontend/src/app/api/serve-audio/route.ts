@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
+const PUBLIC_DIR = path.resolve(process.cwd(), "public");
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const file = searchParams.get("file");
@@ -10,9 +12,12 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "No file provided" }, { status: 400 });
   }
 
-  // Ensure it only reads from public directory
-  const safeFile = file.replace(/\.\./g, "");
-  const absolutePath = path.join(process.cwd(), "public", safeFile);
+  // Strictly restrict reads to the public directory
+  const normalizedRel = file.replace(/^[/\\]+/, "");
+  const absolutePath = path.resolve(PUBLIC_DIR, normalizedRel);
+  if (!absolutePath.startsWith(PUBLIC_DIR + path.sep)) {
+    return NextResponse.json({ error: "Invalid file path" }, { status: 400 });
+  }
 
   try {
     if (!fs.existsSync(absolutePath)) {
@@ -20,6 +25,9 @@ export async function GET(request: NextRequest) {
     }
 
     const stat = fs.statSync(absolutePath);
+    if (!stat.isFile()) {
+      return NextResponse.json({ error: "File not found" }, { status: 404 });
+    }
     const total = stat.size;
 
     const ext = path.extname(absolutePath).toLowerCase();
@@ -37,19 +45,34 @@ export async function GET(request: NextRequest) {
 
     const range = request.headers.get("range");
 
-    if (range) {
-      const parts = range.replace(/bytes=/, "").split("-");
-      const partialstart = parts[0];
-      const partialend = parts[1];
+    if (range && total > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${total}` },
+        });
+      }
 
-      const start = parseInt(partialstart, 10);
-      const end = partialend ? parseInt(partialend, 10) : total - 1;
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const requestedEnd = match[2] ? parseInt(match[2], 10) : total - 1;
+      const end = Math.min(requestedEnd, total - 1);
+
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= total || end < start) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${total}` },
+        });
+      }
+
       const chunksize = end - start + 1;
-
-      const fd = fs.openSync(absolutePath, "r");
       const chunk = Buffer.alloc(chunksize);
-      fs.readSync(fd, chunk, 0, chunksize, start);
-      fs.closeSync(fd);
+      const fd = fs.openSync(absolutePath, "r");
+      try {
+        fs.readSync(fd, chunk, 0, chunksize, start);
+      } finally {
+        fs.closeSync(fd);
+      }
 
       return new NextResponse(chunk, {
         status: 206,

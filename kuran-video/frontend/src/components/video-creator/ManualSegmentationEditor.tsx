@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { XMarkIcon, CheckIcon, ChevronRightIcon, ChevronLeftIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
+import { XMarkIcon, CheckIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 
 interface Mapping {
   part: number;
@@ -43,6 +43,8 @@ export default function ManualSegmentationEditor({
   // Local state to hold the editable data
   const [editedData, setEditedData] = useState<SegmentationResult[]>([]);
   const [toast, setToast] = useState<{message: string} | null>(null);
+  const [isWaqfLoading, setIsWaqfLoading] = useState(false);
+
   const showToast = (message: string) => {
     setToast({ message });
     setTimeout(() => setToast(null), 3500);
@@ -57,54 +59,10 @@ export default function ManualSegmentationEditor({
 
   if (!isOpen) return null;
 
-  const handleAdjustCount = (verseIdx: number, mappingIdx: number, delta: number) => {
-    const newData = [...editedData];
-    const mappings = newData[verseIdx].mappings;
-    const verse = verses.find(v => v.id === newData[verseIdx].ayah);
-    if (!verse) return;
-    
-    // We can only shift words between adjacent mappings
-    if (delta > 0) {
-      // Trying to increase current mapping's count (take from next)
-      if (mappingIdx < mappings.length - 1 && mappings[mappingIdx + 1].arabic_unit_count > 0) {
-        if (mappings[mappingIdx + 1].arabic_unit_count === 2) {
-          showToast(isArabic ? "لا يمكن ترك كلمة واحدة في القسم." : "Bir bölümde en az 2 kelime kalmalıdır.");
-          return;
-        }
-        
-        let shiftAmount = 1;
-        mappings[mappingIdx].arabic_unit_count += shiftAmount;
-        mappings[mappingIdx + 1].arabic_unit_count -= shiftAmount;
-        
-        if (mappings[mappingIdx + 1].arabic_unit_count === 0) {
-          mappings[mappingIdx].translation_text += (mappings[mappingIdx].translation_text ? " " : "") + mappings[mappingIdx + 1].translation_text;
-          mappings.splice(mappingIdx + 1, 1);
-        }
-      }
-    } else {
-      // Trying to decrease current mapping's count (give to next)
-      if (mappings[mappingIdx].arabic_unit_count > 0 && mappingIdx < mappings.length - 1) {
-        if (mappings[mappingIdx].arabic_unit_count === 2) {
-          showToast(isArabic ? "لا يمكن ترك كلمة واحدة في القسم." : "Bir bölümde en az 2 kelime kalmalıdır.");
-          return;
-        }
-        
-        let shiftAmount = 1;
-        mappings[mappingIdx].arabic_unit_count -= shiftAmount;
-        mappings[mappingIdx + 1].arabic_unit_count += shiftAmount;
-        
-        if (mappings[mappingIdx].arabic_unit_count === 0) {
-          mappings[mappingIdx + 1].translation_text = mappings[mappingIdx].translation_text + (mappings[mappingIdx + 1].translation_text ? " " : "") + mappings[mappingIdx + 1].translation_text;
-          mappings.splice(mappingIdx, 1);
-        }
-      }
-    }
-    
-    setEditedData(newData);
-  };
+  const cloneEditedData = (): SegmentationResult[] => JSON.parse(JSON.stringify(editedData));
 
   const handleAddSection = (verseIdx: number) => {
-    const newData = [...editedData];
+    const newData = cloneEditedData();
     const mappings = newData[verseIdx].mappings;
     const lastMapping = mappings[mappings.length - 1];
     
@@ -121,10 +79,8 @@ export default function ManualSegmentationEditor({
     }
   };
 
-  const [isWaqfLoading, setIsWaqfLoading] = useState(false);
-
   const handleAutoSegmentWaqf = async (verseIdx: number) => {
-    const newData = [...editedData];
+    const newData = cloneEditedData();
     const mappings = newData[verseIdx].mappings;
     const seg = newData[verseIdx];
     const verse = verses.find(v => v.id === seg.ayah);
@@ -147,14 +103,18 @@ export default function ManualSegmentationEditor({
       const splits: number[] = [];
       
       if (qData.verse && qData.verse.words) {
+        const isPuaFont = arabicFontFamily === "mushaf_pua";
         const words = qData.verse.words.filter((w: any) => w.char_type_name !== "end");
         let currentCount = 0;
         for (let i = 0; i < words.length; i++) {
-          const codeV2 = words[i].code_v2 || "";
-          const numCodes = [...codeV2.trim()].length;
-          currentCount += numCodes;
-          
           const text = words[i].text_uthmani || "";
+          if (isPuaFont) {
+            const codeV2 = words[i].code_v2 || "";
+            currentCount += [...codeV2.trim()].length || 1;
+          } else {
+            currentCount += text.trim() ? text.trim().split(/\s+/).length : 1;
+          }
+          
           const hasWaqf = waqfMarks.some(mark => text.includes(mark));
           if (hasWaqf && i !== words.length - 1) {
             splits.push(currentCount);
@@ -165,13 +125,21 @@ export default function ManualSegmentationEditor({
           splits.push(currentCount);
         }
         
-        // Ensure total arabic words matched exactly, adjusting the last segment
+        // Reconcile total arabic words with actual rendered verse text
         if (splits.length > 0) {
-          let sumBeforeLast = 0;
-          for (let j = 0; j < splits.length - 1; j++) {
-            sumBeforeLast += splits[j];
+          const rawSum = splits.reduce((sum, n) => sum + n, 0) || 1;
+          if (rawSum !== totalArabicUnits) {
+            let assigned = 0;
+            for (let j = 0; j < splits.length; j++) {
+              if (j === splits.length - 1) {
+                splits[j] = Math.max(1, totalArabicUnits - assigned);
+              } else {
+                const scaled = Math.max(1, Math.round((splits[j] / rawSum) * totalArabicUnits));
+                splits[j] = scaled;
+                assigned += scaled;
+              }
+            }
           }
-          splits[splits.length - 1] = Math.max(1, totalArabicUnits - sumBeforeLast);
         }
       }
 
@@ -226,13 +194,13 @@ export default function ManualSegmentationEditor({
   };
 
   const handleTranslationChange = (verseIdx: number, mappingIdx: number, newText: string) => {
-    const newData = [...editedData];
+    const newData = cloneEditedData();
     newData[verseIdx].mappings[mappingIdx].translation_text = newText;
     setEditedData(newData);
   };
 
   const handleMoveUnitForward = (verseIdx: number, mappingIdx: number) => {
-    const newData = [...editedData];
+    const newData = cloneEditedData();
     const mappings = newData[verseIdx].mappings;
     if (mappingIdx < mappings.length - 1 && mappings[mappingIdx].arabic_unit_count > 1) {
       mappings[mappingIdx].arabic_unit_count -= 1;
@@ -242,7 +210,7 @@ export default function ManualSegmentationEditor({
   };
 
   const handleMoveUnitBackward = (verseIdx: number, mappingIdx: number) => {
-    const newData = [...editedData];
+    const newData = cloneEditedData();
     const mappings = newData[verseIdx].mappings;
     if (mappingIdx > 0 && mappings[mappingIdx].arabic_unit_count > 1) {
       mappings[mappingIdx].arabic_unit_count -= 1;

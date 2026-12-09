@@ -1,10 +1,12 @@
+import os
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-import os
 
-from app.routers import surahs, ayahs, download, search, extraction
-from app.database import engine, Base
+from app.database import Base, engine
+from app.routers import ai, ayahs, download, extraction, search, surahs
 
 # Create tables
 Base.metadata.create_all(bind=engine)
@@ -18,22 +20,22 @@ app = FastAPI(
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # In production, restrict to your actual domain(s) via env var
 _raw_origins = os.getenv("CORS_ORIGINS", "*")
-allow_origins = [o.strip() for o in _raw_origins.split(",")]
+allow_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],  # Allow GET, POST, DELETE for public API
+    allow_credentials="*" not in allow_origins,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
 # ── Static files ──────────────────────────────────────────────────────────────
-os.makedirs("app/static/audio", exist_ok=True)
-os.makedirs("app/static/text", exist_ok=True)
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
-
-from app.routers import surahs, ayahs, download, search, extraction, ai
+APP_DIR = Path(__file__).resolve().parent
+STATIC_DIR = APP_DIR / "static"
+(STATIC_DIR / "audio").mkdir(parents=True, exist_ok=True)
+(STATIC_DIR / "text").mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(surahs.router, prefix="/api/surahs", tags=["Surahs"])

@@ -35,14 +35,14 @@ export function RemotionRoot() {
       component={QuranVideo}
       durationInFrames={defaultProps.totalDurationInFrames}
       fps={30}
-      width={720}
-      height={1280}
+      width={1080}
+      height={1920}
       defaultProps={defaultProps}
       calculateMetadata={({ props }) => ({
         durationInFrames: Math.max(30, props.totalDurationInFrames),
         fps: 30,
-        width: 720,
-        height: 1280,
+        width: 1080,
+        height: 1920,
       })}
     />
   );

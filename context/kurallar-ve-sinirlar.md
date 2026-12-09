@@ -4,30 +4,36 @@ Bu dosya projede her zaman dikkate alınması gereken kalıcı kuralları, sın�
 
 ## Zorunlu kurallar
 
-- Kuran ayet metinleri (Uthmani mushaf, PUA fontları) ve Tanzil standartlarına tam sadakat korunmalı; harf, hareke veya kelime değişiklikleri kesinlikle doğrulanmalıdır.
-- Video ve önizleme ekranlarında Türkçe meal yazı boyutu ile Arapça ayet yazı boyutu tipografik olarak dengeli/eşleşir boyutta tutulmalıdır.
-- Şablon hafıza dosyaları (`CLAUDE.md`, `AGENTS.md`, `context/`) proje kök dizininde kalmalı; uygulama kodları `kuran-video/` klasöründe tutulmalıdır.
-- Docker ortamında çalışan servislerin port çakışmalarına (Host: Frontend 3001, Backend 8002, DB 5434, Redis 6381) dikkat edilmelidir.
-- **C4 Modeli ve Hafıza Senkronizasyonu (XML)**: Yeni bir özellik, servis, bileşen veya iş akışı eklendiğinde `context/mimari/c4-modeli.xml` dosyasındaki C4 mimari modeli (C1 Context, C2 Container, C3 Component veya C4 Code) ilgili seviyeye göre güncellenmeli ve şemaya işlenmelidir. C4 mimari modeli Markdown (.md) olarak değil, daima XML (.xml) dilinde tutulmalı ve yönetilmelidir.
-- **Kod ve Mimari Tasarım Uyumu**: Yeni kod parçaları ve özellikler, projenin mevcut yazılım mimarisine, frontend 5 adımlı kart tasarım standartlarına ve backend FastAPI yapısına tam uyumlu şekilde geliştirilmelidir; mimari standart dışına çıkılamaz.
-- **Git Branch ve Dağıtım Düzeni**: Görev türüne göre ayrılmış çalışma dallarına sadık kalınmalıdır: yeni özellik ve geliştirmeler `features-and-updates`, hata düzeltmeleri `bug-fixes`, entegrasyon `development`, nihai kararlı sürüm `main` branch'inde yönetilmelidir. Commit ve push işlemleri doğru branch'e yapılmalıdır.
+- Kur'an ayet metinleri (Uthmânî mushaf, PUA fontları) ve Tanzil standartlarına tam sadakat korunur; harf, hareke veya kelime değişiklikleri kesinlikle doğrulanmadan yapılmaz.
+- Video ve önizleme ekranlarında Türkçe meal yazı boyutu ile Arapça ayet yazı boyutu tipografik olarak dengeli tutulur.
+- Şablon hafıza dosyaları (`CLAUDE.md`, `AGENTS.md`, `context/`) proje kök dizininde kalır; uygulama kodları `kuran-video/` klasöründe tutulur.
+- Çalışma ortamı ve port referansı olarak `kuran-video/docker-compose.yml` (`name: kuran_video`; `frontend: 3001`, `backend: 8002`, `db: 5434`, `redis: 6381`) esas alınır.
+- Host ortamında `node`/`npm` bulunmadığı için frontend ve backend komutları ilgili Docker konteynerleri içinde çalıştırılır.
+- Kod veya veri değişikliği sonrası doğrulanmış kontroller (`frontend`: `npm run lint`, `npx tsc --noEmit`; `backend`: `ruff check`, `pytest`, veri değişikliğinde `scripts/validate_quran.py`) çalıştırılır.
+- **C4 Modeli ve Hafıza Senkronizasyonu (XML):** Yeni bir özellik, servis, bileşen veya iş akışı eklendiğinde `context/mimari/c4-modeli.xml` dosyasındaki C4 mimari modeli (C1-C4) ilgili seviyeye göre XML formatında güncellenir.
+- **Kod ve Mimari Tasarım Uyumu:** Yeni kod parçaları ve özellikler mevcut yazılım mimarisine (frontend 5 adımlı kart tasarım standartları, backend FastAPI yapısı ve Remotion hattı) tam uyumlu geliştirilir.
+- **Git Branch ve Dağıtım Düzeni:** Yeni özellik/geliştirmeler `features-and-updates`, hata düzeltmeleri `bug-fixes`, entegrasyon `development`, kararlı sürüm `main` dalında yürütülür.
 
 ## Yapılmaması gerekenler
 
-- Kuran metinlerinde veya tecvid/durak işaretlerinde keyfi veya kontrolsüz otomatik düzeltme yapılmamalıdır.
-- Doğrulanmamış veya test edilmemiş komutlar çalıştırma talimatlarına eklenmemelidir.
-- Host ortamında `node` bulunmadığından frontend derleme/lint komutları doğrudan hostta çalıştırılmamalıdır (Docker veya uygun ortam kullanılmalıdır).
+- Açık kullanıcı onayı olmadan `docker compose down -v` çalıştırılmaz ve `kuran_video_postgres_data` hacmi silinmez.
+- Açık kullanıcı talebi olmadan Kur'an Arapça metinleri, tecvid/durak işaretleri, PUA font/kodlama dosyaları (`quran.json`, `quran_uthmani.json`, `pua-fonts.css`), meal metinleri ve `kuran-video/backend/timestamps/` verileri değiştirilmez.
+- Açık kullanıcı onayı olmadan veritabanını silen veya üzerine yazan veri betikleri (`seed_quran.py`, `init_db.py`, `patch_pua_data.py`, `update_words_data.py`) çalıştırılmaz.
+- Doğrulanmamış veya test edilmemiş komutlar çalışma talimatlarına eklenmez.
 
 ## Bütçe, süre ve kaynak sınırları
 
-- Remotion video render ve Whisper ses çıkarma işlemleri GPU ve yüksek bellek tüketir; Docker bellek ve paylaşılan bellek (`shm_size: 2gb`, max memory: 8G) sınırları gözetilmelidir.
+- Kullanıcı tarafından belirlenmiş ek bir bütçe, süre veya harici servis sınırı bulunmamaktadır.
+- Kaynak sınırı: Remotion video render ve Whisper ses çıkarma işlemleri NVIDIA GPU ve yüksek bellek tüketir; `kuran-video/docker-compose.yml` içindeki bellek/paylaşılan bellek sınırları (`shm_size: 2gb`, `8 CPU / 8G RAM`) gözetilir.
 
 ## Hukuki, güvenlik ve gizlilik sınırları
 
-- HuggingFace veya diğer harici servis API anahtarları `.env` üzerinden yönetilmeli, açık metin olarak depoya işlenmemelidir.
-- Kuran mushaf fontları ve lisansları (KFGQPC vb.) kullanım şartlarına uygun şekilde korunmalıdır.
+- API anahtarları, erişim belirteçleri (ör. `HUGGINGFACE_TOKEN`) ve parolalar kaynak koduna veya `context/` dosyalarına yazılmaz; yalnızca ortam değişkenleri (`.env`) üzerinden yönetilir.
+- Kur'an mushaf fontları ve lisansları (KFGQPC vb.) kullanım şartlarına uygun şekilde korunur.
 
 ## Kullanıcı onayı gerektiren işlemler
 
-- Veritabanını sıfırlayan veya tohumlama verilerini ezen işlemler (`docker compose down -v`, veritabanı sıfırlama betikleri).
-- Ayet ve kelime zamanlama (timestamps) dosyalarının kalıcı olarak silinmesi veya üzerine yazılması.
+- Docker hacimlerini veya PostgreSQL veritabanını sıfırlayan işlemler (`docker compose down -v` vb.).
+- Veritabanına toplu yazma veya güncelleme yapan betiklerin çalıştırılması.
+- Kur'an Arapça metni, PUA font/kodlama dosyaları, meal ve `timestamps/` dosyalarında kalıcı değişiklik/silme yapılması.
+- Yeni CLI, MCP, plugin veya skill kurulumu.

@@ -1,17 +1,18 @@
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from typing import List, Optional
 
-from .. import models, schemas
+from .. import models
 from ..database import get_db
 
 router = APIRouter()
 
 
+@router.get("")
 @router.get("/")
 def search(
     q: str = Query(..., min_length=1, max_length=100, description="Search query"),
-    type: Optional[str] = Query(None, description="Filter: 'surah' or 'ayah'"),
+    type: str | None = Query(None, description="Filter: 'surah' or 'ayah'"),
     limit: int = Query(20, ge=1, le=50),
     db: Session = Depends(get_db),
 ):
@@ -19,8 +20,11 @@ def search(
     Search across surah names and ayah translations.
     Returns matched surahs and/or ayahs depending on `type` param.
     """
-    results = {"surahs": [], "ayahs": [], "query": q}
-    q_lower = q.lower().strip()
+    results = {"surahs": [], "ayahs": [], "query": q, "total": 0}
+    q_stripped = q.strip()
+    if not q_stripped:
+        return results
+    q_lower = q_stripped.lower()
 
     # ── Surah search ──────────────────────────────────────────────────────────
     if type in (None, "surah"):
@@ -28,9 +32,10 @@ def search(
             db.query(models.Surah)
             .filter(
                 models.Surah.name_transliteration.ilike(f"%{q_lower}%")
-                | models.Surah.name_arabic.contains(q)
+                | models.Surah.name_arabic.contains(q_stripped)
                 | models.Surah.name_turkish.ilike(f"%{q_lower}%")
             )
+            .order_by(models.Surah.id)
             .limit(limit)
             .all()
         )
@@ -51,6 +56,7 @@ def search(
         ayahs = (
             db.query(models.Ayah)
             .filter(models.Ayah.text_turkish.ilike(f"%{q_lower}%"))
+            .order_by(models.Ayah.surah_id, models.Ayah.ayah_number)
             .limit(limit)
             .all()
         )
@@ -66,7 +72,5 @@ def search(
             for a in ayahs
         ]
 
-    total = len(results["surahs"]) + len(results["ayahs"])
-    results["total"] = total
-
+    results["total"] = len(results["surahs"]) + len(results["ayahs"])
     return results

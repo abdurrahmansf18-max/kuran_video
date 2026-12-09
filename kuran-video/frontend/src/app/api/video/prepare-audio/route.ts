@@ -1,19 +1,17 @@
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
+import fsSync from "fs";
+import os from "os";
 import path from "path";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import axios from "axios";
+
+const execFileAsync = promisify(execFile);
+const TIMESTAMP_PATTERN = /^\d{1,3}(:\d{1,2}){0,2}(\.\d+)?$/;
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-async function fileExists(filePath: string) {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function downloadAudioToPublic(audioUrl: string, audioPath: string) {
   const absolutePath = path.join(process.cwd(), "public", audioPath);
@@ -112,28 +110,35 @@ export async function POST(req: Request) {
 
       // If pre-trimming is requested or file is a video, process using ffmpeg before sending to backend
       if (shouldProcessAudio) {
-        const { exec } = require('child_process');
-        const util = require('util');
-        const execAsync = util.promisify(exec);
-        const os = require('os');
-        const fsSync = require('fs');
-        
+        if (preTrimStartStr && !TIMESTAMP_PATTERN.test(preTrimStartStr.trim())) {
+          return NextResponse.json(
+            { error: "Ön kesim başlangıç zaman formatı geçersiz (örn: 01:45 veya 11:15)." },
+            { status: 400 }
+          );
+        }
+        if (preTrimEndStr && !TIMESTAMP_PATTERN.test(preTrimEndStr.trim())) {
+          return NextResponse.json(
+            { error: "Ön kesim bitiş zaman formatı geçersiz (örn: 01:45 veya 11:15)." },
+            { status: 400 }
+          );
+        }
+
         const tempId = Date.now() + Math.random().toString(36).slice(2);
         const inputPath = path.join(os.tmpdir(), `input_${tempId}.tmp`);
         const outputPath = path.join(os.tmpdir(), `output_${tempId}.mp3`);
-        
+
         try {
           const buffer = Buffer.from(await customAudio.arrayBuffer());
           await fs.writeFile(inputPath, buffer);
-          
-          let ffmpegCmd = `ffmpeg -y -i "${inputPath}"`;
-          if (preTrimStartStr) ffmpegCmd += ` -ss ${preTrimStartStr}`;
-          if (preTrimEndStr) ffmpegCmd += ` -to ${preTrimEndStr}`;
-          ffmpegCmd += ` -vn -c:a libmp3lame -q:a 2 "${outputPath}"`;
-          
-          console.log("[Audio-Prep] Running:", ffmpegCmd);
-          await execAsync(ffmpegCmd);
-          
+
+          const ffmpegArgs = ["-y", "-i", inputPath];
+          if (preTrimStartStr) ffmpegArgs.push("-ss", preTrimStartStr.trim());
+          if (preTrimEndStr) ffmpegArgs.push("-to", preTrimEndStr.trim());
+          ffmpegArgs.push("-vn", "-c:a", "libmp3lame", "-q:a", "2", outputPath);
+
+          console.log("[Audio-Prep] Running ffmpeg:", ffmpegArgs.join(" "));
+          await execFileAsync("ffmpeg", ffmpegArgs);
+
           const trimmedBuffer = await fs.readFile(outputPath);
           finalAudioBlob = new Blob([trimmedBuffer], { type: "audio/mpeg" });
           finalAudioName = customAudio.name.replace(/\.[^/.]+$/, "") + ".mp3";
@@ -160,8 +165,8 @@ export async function POST(req: Request) {
           }
           return NextResponse.json({ error: userError }, { status: 400 });
         } finally {
-          try { if (fsSync.existsSync(inputPath)) await fs.rm(inputPath); } catch (e) {}
-          try { if (fsSync.existsSync(outputPath)) await fs.rm(outputPath); } catch (e) {}
+          try { if (fsSync.existsSync(inputPath)) await fs.rm(inputPath); } catch {}
+          try { if (fsSync.existsSync(outputPath)) await fs.rm(outputPath); } catch {}
         }
       }
 

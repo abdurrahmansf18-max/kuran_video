@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 type Language = "tr" | "ar";
 
@@ -21,17 +21,20 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const setLanguage = (lang: Language) => {
-    setLanguageState(lang);
-    localStorage.setItem("preferred-lang", lang);
-    if (lang === "ar") {
+  useEffect(() => {
+    if (language === "ar") {
       document.documentElement.setAttribute("lang", "ar");
       document.documentElement.setAttribute("dir", "rtl");
     } else {
       document.documentElement.setAttribute("lang", "tr");
       document.documentElement.setAttribute("dir", "ltr");
     }
-  };
+  }, [language]);
+
+  const setLanguage = useCallback((lang: Language) => {
+    setLanguageState(lang);
+    localStorage.setItem("preferred-lang", lang);
+  }, []);
 
   return (
     <LanguageContext.Provider value={{ language, setLanguage }}>

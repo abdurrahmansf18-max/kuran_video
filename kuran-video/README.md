@@ -58,10 +58,10 @@ docker compose up --build
 
 ### 4. Access the Application
 Once the containers are successfully running, you can access the services at:
-- **Frontend (UI)**: [http://localhost:3000](http://localhost:3000)
-- **Backend API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Postgres Database**: `localhost:5433` (User: `user`, Password: `password`, DB: `kurannuru`)
-- **Redis**: `localhost:6380`
+- **Frontend (UI)**: [http://localhost:3001](http://localhost:3001)
+- **Backend API Docs**: [http://localhost:8002/docs](http://localhost:8002/docs)
+- **Postgres Database**: `localhost:5434` (User: `user`, Password: `password`, DB: `kurannuru`)
+- **Redis**: `localhost:6381`
 
 ## 🛑 Stopping the Application
 To stop the running containers, press `Ctrl+C` in your terminal, and then run:
@@ -75,7 +75,7 @@ docker compose down -v
 
 ## 📝 Notes
 - **GPU Usage**: The `docker-compose.yml` is pre-configured to request 1 NVIDIA GPU. If you don't have a GPU or encounter errors related to `driver: nvidia`, you may need to remove or comment out the `deploy: resources: reservations: devices` section in the `docker-compose.yml` file under the `backend` and `frontend` services.
-- **Port Conflicts**: Ensure ports `3000`, `8000`, `5433`, and `6380` are not being used by other applications on your host machine.
+- **Port Conflicts**: Ensure ports `3001`, `8002`, `5434`, and `6381` are not being used by other applications on your host machine.
 
 ## 📄 License
 [MIT License](LICENSE)

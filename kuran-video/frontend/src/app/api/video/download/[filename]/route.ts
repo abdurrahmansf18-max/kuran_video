@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
-const RENDERS_DIR = path.join(process.cwd(), "public", "renders");
+const RENDERS_DIR = path.resolve(process.cwd(), "public", "renders");
 
 export async function GET(
   req: Request,
@@ -10,30 +10,48 @@ export async function GET(
 ) {
   try {
     const filename = path.basename(params.filename);
-    const filePath = path.join(RENDERS_DIR, filename);
+    const filePath = path.resolve(RENDERS_DIR, filename);
 
-    if (!fs.existsSync(filePath)) {
+    if (!filePath.startsWith(RENDERS_DIR + path.sep) || !fs.existsSync(filePath)) {
       return NextResponse.json({ error: "Video not found" }, { status: 404 });
     }
 
     const stat = fs.statSync(filePath);
+    if (!stat.isFile()) {
+      return NextResponse.json({ error: "Video not found" }, { status: 404 });
+    }
     const total = stat.size;
 
     const range = req.headers.get("range");
 
-    if (range) {
-      const parts = range.replace(/bytes=/, "").split("-");
-      const partialstart = parts[0];
-      const partialend = parts[1];
+    if (range && total > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+      if (!match) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${total}` },
+        });
+      }
 
-      const start = parseInt(partialstart, 10);
-      const end = partialend ? parseInt(partialend, 10) : total - 1;
+      const start = match[1] ? parseInt(match[1], 10) : 0;
+      const requestedEnd = match[2] ? parseInt(match[2], 10) : total - 1;
+      const end = Math.min(requestedEnd, total - 1);
+
+      if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= total || end < start) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${total}` },
+        });
+      }
+
       const chunksize = end - start + 1;
-
-      // MP4 files can be somewhat large, but since it's just a generated clip, readFileSync is okay for now.
-      // A createReadStream approach is better for large files, but for consistency with serve-audio:
-      const buffer = fs.readFileSync(filePath);
-      const chunk = buffer.subarray(start, end + 1);
+      const chunk = Buffer.alloc(chunksize);
+      const fd = fs.openSync(filePath, "r");
+      try {
+        fs.readSync(fd, chunk, 0, chunksize, start);
+      } finally {
+        fs.closeSync(fd);
+      }
 
       return new NextResponse(chunk, {
         status: 206,

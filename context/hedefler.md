@@ -4,45 +4,29 @@ Bu dosya projenin aktif hedeflerini, önceliklerini ve başarı ölçütlerini i
 
 ## Aktif hedefler
 
-- **AI Arka Plan Üretimini Kaldırma**: Otomatik görsel/arka plan oluşturma özelliğinin ve ilgili tüm frontend/backend rotalarının tamamen temizlenmesi.
-- **Link ile Ses Alma (YouTube vb.)**: Yerel ses dosyası yükleme özelliğinin kaldırılarak, bağlantı (URL) üzerinden ses indirme/çıkarma altyapısının kurulması.
-- **Modern & İnteraktif Ses Kesici**: Dakika/saniye metin girişleri yerine mouse ile sürüklenebilir, modern dalga formu (waveform) ve zaman çizelgeli ses kesme arayüzünün geliştirilmesi.
-- **Arapça ve Türkçe Tipografi Dengelemesi**: Video oluşturma ve önizlemede Türkçe meal metin boyutunun Arapça metin boyutu ile dengelenmesi/eşitlenmesi.
-- Docker ortamında servis entegrasyonunun ve Remotion video pipeline'ının doğrulanması.
+1. **Yeni özelliklerle geliştirme:** Mevcut çalışan video üretim ve senkronizasyon akışını bozmadan projeye yeni özellikler ekleyerek yeteneklerini genişletmek.
+2. **Yeni tasarım iyileştirmesi:** Uygulama arayüzünü (5 adımlı kart mimarisi) ve video tasarım deneyimini modernize etmek.
+3. **Kalite güvencesi ve mimari senkronizasyon:** Her yeni özellik ve tasarım değişikliğinde frontend (`npm run lint`, `tsc`), backend (`ruff`, `pytest`), veri doğrulama (`validate_quran.py`) ve `context/mimari/c4-modeli.xml` güncellemelerini eksiksiz yürütmek.
 
 ## Öncelik sırası
 
-1. Otomatik görsel oluşturma (AI background) rotalarının ve arayüz bileşenlerinin temizlenmesi.
-2. Link (YouTube vb.) üzerinden ses indirme backend servisi ve frontend arayüzünün geliştirilmesi.
-3. Mouse ile sürüklenebilir modern görsel ses kesme (interactive trimmer) bileşeninin uygulanması.
-4. Video ve önizleme şablonunda Arapça ile Türkçe meal boyutlarının dengelenmesi.
-5. Docker ortamında uçtan uca render ve ses entegrasyonunun doğrulanması.
+1. Yeni tasarım ve ek özellik kapsamının netleştirilmesi.
+2. Mevcut kararlı temel, C4 mimari modeli ve testleri bozmadan özellik ve tasarım geliştirmelerinin uygulanması.
 
 ## Başarı ölçütleri
 
-- `docker compose ps` çıktısında tüm servislerin (`db`, `redis`, `backend`, `frontend`) "Up" durumunda olması.
-- URL girilerek sesin sorunsuz indirilmesi, oynatılması ve modern trimmer ile seçilen aralığın kırpılabilmesi.
-- AI görsel oluşturma kodlarının ve butonlarının projeden tamamen arındırılmış olması.
-- Video önizleme ve çıktısında Arapça metin ile Türkçe meal boyutlarının orantılı ve dengeli görünmesi.
+- `frontend` (`http://localhost:3001`), `backend` (`http://localhost:8002/health`), PostgreSQL (`5434`) ve Redis (`6381`) servislerinin sağlıklı çalışması.
+- Veritabanında 114 sure ve 6.236 ayetin eksiksiz korunması (`validate_quran.py`: `11 PASS / 0 FAIL`).
+- Her yeni özelliğin ve tasarım değişikliğinin `lint`, `tsc`, `ruff` ve `pytest` kontrollerinden hatasız geçmesi.
 
 ## Zaman sınırları
 
-- Mevcut geliştirme oturumu.
+- Kullanıcı tarafından belirlenmiş bir son tarih veya dönem sınırı bulunmamaktadır.
 
 ## Tamamlanan veya geçerliliğini yitiren hedefler
 
-- [2026-11-09] Uygulama dosyalarının `kuran-video/` klasörüne toplanması ve kök hafıza şablonunun ayrıştırılması tamamlandı.
-- [2026-11-09] Frontend Docker imajı (`kuran_video-frontend`) inşa edildi ve `http://localhost:3001` portunda ayağa kaldırıldı.
-- [2026-11-10] AI arka plan görsel üretimi özelliği ve ilgili tüm arayüz/arka yüz rotaları temizlendi.
-- [2026-11-10] Yerel ses yükleme yerine bağlantı (YouTube vb.) üzerinden ses alma mimarisi (`yt-dlp`, `/api/video/fetch-audio`, `/api/extraction/from-url`) entegre edildi.
-- [2026-11-10] Mouse ile sürüklenebilir modern görsel ses kesme aracı (`AudioTrimmer`) entegre edildi; manuel dakika/saniye girişleri görsel zaman çizelgesiyle değiştirildi.
-- [2026-11-10] Remotion video şablonunda Türkçe meal yazı boyutu Arapça ayet boyutuyla eşitlendi (42px).
-- [2026-11-10] Ses ekleme arayüzüne genişletilmiş kari listesi ve manuel hoca/okuyucu ismi giriş alanı eklendi; belirlenen ismin render pipeline'ı üzerinden videoda (🎙️) görünmesi sağlandı.
-- [2026-11-10] Layout ve Remotion TypeScript hataları giderildi, Next.js üretim derlemesi (`npm run build`) ve Docker servisleri doğrulandı.
-- [2026-11-12] Arka Plan Videosu Desteği (Yerel video yükleme + YouTube/URL linkiyle video indirme) entegre edildi. Video süresi tilavet sesine göre otomatik döngüye (loop) alındı; kullanıcının video sesini (yağmur, doğa ortam sesleri vb.) isteğe bağlı koruyabilmesi veya sessize alabilmesi için buton ve ses düzeyi ayarı eklendi.
-- [2026-11-12] Kuran-ı Kerim Arapça hat fontu (KFGQPC Medine Naskh, Uthmanic Hafs, Amiri Quran, Scheherazade, Noto Naskh, Ruqaa, PUA Mushaf) ve Türkçe Meal fontu (Sistem, Plus Jakarta Sans, Inter, Montserrat, Playfair Display, Cinzel, Sansita) için çoklu font seçimi ve bağımsız yazı boyutu (slider) kontrolü uçtan uca entegre edildi.
-- [2026-11-12] Ses ve Metin Senkronizasyonu Kapsamlı İyileştirmesi: Farklı hocalar ve harici link/özel seslerde ayetlerin veya uzun ayet bölümlerinin (chunk) erken kaybolması ya da geç kalması sorunu analiz edildi. Whisper VAD (Voice Activity Detection) desteği etkinleştirildi, Tajweed uzatmalarını (Madd) bozan yapay 2.5s kesme kodu temizlendi, harici API bağımlı karakter oranı döngüsü yerine doğrudan kelime zamanlaması eşleştirmesine geçildi ve video sonundaki ayet/parça uzama süresi (diff) Remotion dizilimine tam senkronize edildi.
-- [2026-11-12] Harici Link Ses Kırpma Aralığı Senkronizasyonu: YouTube/link ses getirme alanında fareyle yapılan ön kırpmanın (pre-trim), "Sesi Hazırla" aşamasına aktarılırken state çakışması, AudioTrimmer hesaplama hatası ve backend kelime daraltması sebebiyle boyut/süre uyuşmazlığı yaşaması düzeltildi. Ayrı `linkAudioTrimStart/End` state'i tanımlandı, `AudioTrimmer` içindeki `duration - defaultRegionStart` eksikliği giderildi ve kullanıcının seçtiği tam kesit boyutunun korunması sağlandı.
-- [2026-11-12] Standart Uthmani Arapça Font Desteği ve Çemberli Rakam (١٤٨-١٥٥) Hatası Giderildi: Remotion ve VideoCreator formunda standart fontlar (`kfgqpc`, `uthmanic_hafs`, `amiri_quran`, `scheherazade`, `noto_naskh`, `ruqaa`) seçildiğinde, `quran.json` içindeki Kral Fehd PUA karakterlerinin standart fontlarda Presentation Forms-A ayet numaralarına (`١٤٨-١٥٥`) dönüşme sorunu çözüldü. Sisteme 114 sure ve 6236 ayeti içeren eksiksiz `quran_uthmani.json` entegre edildi. Seçilen fonta göre PUA fontunda Mushaf sayfa karakterleri, diğer tüm fontlarda ise otantik Uthmani metin dinamik olarak beslendi.
-- [2026-11-12] Arka Plan Videosu Takılmaları ve Ses Kopmaları Giderildi: Arka plan videoları Remotion render öncesinde FFmpeg stream-loop ile tam tilavet süresi kadar tek parça olarak pre-loop edildi; sessiz videolarda ses kanalı (`-an`) kaldırılarak Remotion render anındaki dekoder sıfırlaması ve ses takılmaları tamamen engellendi.
-- [2026-11-12] C4 Mimari Modellemesi Tamamlandı: Projenin Sistem Bağlamı (C1), Konteyner Mimarisi (C2), Bileşen Dağılımı (C3) ve Yürütme Sıralaması / Kod Seviyesi (C4) diyagramları hazırlanarak `context/mimari/c4-modeli.md` belgesine kaydedildi.
+- `2026-11-09`: Uygulama dosyalarının `kuran-video/` klasörüne toplanması, kök hafıza şablonunun ayrıştırılması ve frontend Docker imajının `http://localhost:3001` portunda ayağa kaldırılması tamamlandı.
+- `2026-11-10`: AI arka plan görsel üretimi kaldırıldı; bağlantı (YouTube vb.) üzerinden ses alma (`yt-dlp`), mouse ile sürüklenebilir `AudioTrimmer`, genişletilmiş kari listesi ve Türkçe meal boyut dengelemesi (42px) tamamlandı.
+- `2026-11-12`: Arka plan videosu desteği (FFmpeg pre-loop ve isteğe bağlı ortam sesi), çoklu Arapça/Türkçe font ve boyut seçimi, Whisper VAD senkronizasyonu, harici link ön-kırpma izolasyonu, yerel `quran_uthmani.json` entegrasyonu ve XML/Draw.io C4 mimari modeli tamamlandı.
+- `2026-11-25`: Taşınan klasör sonrası Docker konteynerlerinin `kuran_video_postgres_data` hacmi korunarak yeniden bağlanması, `backend/Dockerfile` Bookworm geçişi, ESLint/Ruff/`pytest`/`remotion-dev/skills` kurulumu, güvenlik/çökme düzeltmeleri, `validate_quran.py` Sure 96/107 düzeltmesi, Bakara 283–284 komşu ayet hizalama taşması ve bölümleme PUA/Uthmânî kelime sayısı düzeltmesi tamamlandı.
+- `2026-12-09`: Yerel `kuran_video1` çalışma alanının GitHub `abdurrahmansf18-max/kuran_video` (`features-and-updates`) dalıyla geçmiş korunarak eşitlenmesi tamamlandı.

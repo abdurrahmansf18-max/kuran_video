@@ -369,6 +369,7 @@ function VerseScene({
       >
         <div
           dir="rtl"
+          lang="ar"
           style={{
             textAlign: "center",
             color: "white",
@@ -504,6 +505,7 @@ export function QuranVideo({
   useEffect(() => {
     Promise.all([
       document.fonts.load(`${Math.round(VERSE_FONT_SIZE * textScale)}px "${FONT_KFGQPC_FAMILY}"`),
+      document.fonts.load(`${Math.round(VERSE_FONT_SIZE * textScale)}px "${FONT_UTHMANIC_HAFS_FAMILY}"`),
       ...verses.map((v) =>
         v.page
           ? document.fonts.load(`${Math.round(VERSE_FONT_SIZE * textScale)}px 'p${v.page}'`)
@@ -519,11 +521,18 @@ export function QuranVideo({
   }, [fontHandle, verses, textScale]);
 
   const frame = useCurrentFrame();
-  const headerFadeInEnd = ANIMATION_FADE_DURATION_FRAMES;
-  const headerFadeOutStart = totalDurationInFrames - ANIMATION_FADE_DURATION_FRAMES;
+  const safeTotalFrames = Math.max(1, totalDurationInFrames);
+  const maxHeaderFade = Math.min(ANIMATION_FADE_DURATION_FRAMES, Math.floor(safeTotalFrames * 0.45));
+  let headerFadeInEnd = maxHeaderFade || 0.1;
+  let headerFadeOutStart = safeTotalFrames - maxHeaderFade;
+  if (headerFadeOutStart >= safeTotalFrames) headerFadeOutStart = safeTotalFrames - 0.1;
+  if (headerFadeInEnd >= headerFadeOutStart) {
+    headerFadeInEnd = safeTotalFrames * 0.49;
+    headerFadeOutStart = safeTotalFrames * 0.51;
+  }
   const headerOpacity = interpolate(
     frame,
-    [0, headerFadeInEnd, headerFadeOutStart, totalDurationInFrames],
+    [0, headerFadeInEnd, headerFadeOutStart, safeTotalFrames],
     [0, 0.5, 0.5, 0],
     { easing: easeInOut, extrapolateLeft: "clamp", extrapolateRight: "clamp" }
   );
@@ -615,15 +624,15 @@ export function QuranVideo({
               />
             ) : (
               verse.mappings.map((mapping, idx) => {
-                const totalUnits = verse.mappings!.reduce((sum, m) => sum + m.arabic_unit_count, 0);
+                const totalUnits = verse.mappings!.reduce((sum, m) => sum + m.arabic_unit_count, 0) || 1;
                 const previousUnits = verse.mappings!.slice(0, idx).reduce((sum, m) => sum + m.arabic_unit_count, 0);
 
                 const allWords = verse.text.trim().split(/\s+/);
 
                 let chunkStartFrame = Math.round((previousUnits / totalUnits) * d);
                 let chunkDuration = idx === verse.mappings!.length - 1
-                  ? d - chunkStartFrame
-                  : Math.round((mapping.arabic_unit_count / totalUnits) * d);
+                  ? Math.max(1, d - chunkStartFrame)
+                  : Math.max(1, Math.round((mapping.arabic_unit_count / totalUnits) * d));
 
                 if (mapping.chunkStartFrame !== undefined && mapping.chunkDurationInFrames !== undefined) {
                   chunkStartFrame = mapping.chunkStartFrame;
@@ -688,6 +697,7 @@ export function QuranVideo({
       >
         <div
           dir="rtl"
+          lang="ar"
           style={{
             fontSize: Math.round(SURAH_NAME_FONT_SIZE * textScale),
             fontWeight: SURAH_NAME_FONT_WEIGHT,

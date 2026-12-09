@@ -15,6 +15,7 @@ Bu dosya `context/` klasörünün ana haritasıdır. Proje bağlamını tek baş
 - `kararlar.md`: Yeni karar alınırken, önceki bir karar sorgulanırken veya çelişki ihtimali varsa.
 - `kaynaklar/README.md`: Kaynak eklenecekse veya kaynaklara dayalı inceleme yapılacaksa.
 - `kaynaklar/kaynak-indeksi.md`: Belirli bir PDF, tablo, görsel, bağlantı, ses veya video aranıyorsa.
+- `araclar-ve-eklentiler.md`: Araç, eklenti, CLI, MCP veya skill ihtiyacı doğduğunda ya da yeni araç önerisi/kurulumu yapılacağında.
 
 ## Mevcut bağlam haritası
 
@@ -24,11 +25,12 @@ Bu dosya `context/` klasörünün ana haritasıdır. Proje bağlamını tek baş
 | `hedefler.md` | Aktif hedefler, öncelikler ve başarı ölçütleri | Planlama ve önceliklendirmede |
 | `kurallar-ve-sinirlar.md` | Kalıcı kurallar, sınırlar, yasaklar ve yetki gerektiren alanlar | Her görevde |
 | `kararlar.md` | Kesinleşmiş kararlar, gerekçeleri ve durumları | Karar veya değişiklik öncesinde |
-| `mimari/c4-modeli.xml` | C1-C4 Seviyelerinde XML formatında sistem mimarisi, bileşen şemaları ve akışlar | Mimari inceleme ve geliştirme süreçlerinde |
-| `mimari/c4-modeli.drawio` | C1-C4 Seviyelerinde Draw.io formatında çok sekmeli görsel mimari diyagramı | VS Code Draw.io eklentisiyle görsel inceleme ve sunumlarda |
+| `mimari/c4-modeli.xml` | C1-C4 seviyelerinde XML formatında sistem mimarisi, bileşen şemaları ve akışlar | Mimari inceleme ve geliştirme süreçlerinde |
+| `mimari/c4-modeli.drawio` | C1-C4 seviyelerinde Draw.io formatında çok sekmeli görsel mimari diyagramı | Görsel mimari inceleme ve sunumlarda |
 | `kaynaklar/README.md` | Kaynak sisteminin kullanım ve düzenleme kuralları | Kaynak işlemlerinde |
 | `kaynaklar/kaynak-indeksi.md` | Projede bulunan gerçek kaynakların envanteri | Kanıt veya kaynak aranırken |
 | `kaynaklar/baglantilar.md` | İnternet ve çevrim içi kaynak kayıtları | Dış bağlantı gerektiğinde |
+| `araclar-ve-eklentiler.md` | Evrensel ve projeye özel araç envanteri ile GitHub ve dış doğrulama kaynakları | Araç gerektiğinde veya öneri/kurulum yapılırken |
 
 ## Yeni bağlam dosyası ekleme
 

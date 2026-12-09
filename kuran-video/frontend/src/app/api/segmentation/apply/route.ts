@@ -2,12 +2,17 @@ import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
 import quranData from "@/data/quran.json";
+import quranUthmaniDataRaw from "@/data/quran_uthmani.json";
+
+const quranUthmaniMap = quranUthmaniDataRaw as Record<string, Record<string, string>>;
 
 export async function POST(req: Request) {
   try {
     console.log("[Segmentation Apply] Request received");
-    const data = await req.json();
-    console.log("[Segmentation Apply] Parsed JSON:", JSON.stringify(data, null, 2));
+    const rawBody = await req.json();
+    const isEnvelope = rawBody && !Array.isArray(rawBody) && Array.isArray(rawBody.items);
+    const data = isEnvelope ? rawBody.items : rawBody;
+    const isPuaFont = isEnvelope ? Boolean(rawBody.isPuaFont) : false;
 
     if (!Array.isArray(data)) {
       return NextResponse.json({ error: "Invalid format: Expected an array of segmentation objects." }, { status: 400 });
@@ -56,14 +61,15 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: `Verse ${item.ayah} not found in Surah ${item.surah}.` }, { status: 400 });
       }
 
-      const actualWordCount = verseData.text.trim().split(/\s+/).length;
+      const uthmaniText = quranUthmaniMap[String(item.surah)]?.[String(item.ayah)];
+      const referenceText = isPuaFont ? verseData.text : (uthmaniText || verseData.text);
+      const actualWordCount = referenceText.trim().split(/\s+/).length;
       if (totalUnits !== actualWordCount) {
         console.warn(`[Segmentation Apply] Auto-correcting word count mismatch for Surah ${item.surah} Ayah ${item.ayah}. Expected ${actualWordCount}, got ${totalUnits}`);
-        // Proportionately adjust the mappings
         let newTotal = 0;
         for (let i = 0; i < item.mappings.length; i++) {
           if (i === item.mappings.length - 1) {
-            item.mappings[i].arabic_unit_count = actualWordCount - newTotal;
+            item.mappings[i].arabic_unit_count = Math.max(1, actualWordCount - newTotal);
           } else {
             const adjusted = Math.max(1, Math.round((item.mappings[i].arabic_unit_count / totalUnits) * actualWordCount));
             item.mappings[i].arabic_unit_count = adjusted;
@@ -73,15 +79,11 @@ export async function POST(req: Request) {
       }
     }
 
-    console.log("[Segmentation Apply] Validation passed");
-
     const tempFilePath = path.join(process.cwd(), "src", "data", "temp_segmentation.json");
-    
     await fs.mkdir(path.dirname(tempFilePath), { recursive: true });
     await fs.writeFile(tempFilePath, JSON.stringify(data, null, 2));
 
     console.log(`[Segmentation Apply] File written to: ${tempFilePath}`);
-
     return NextResponse.json({ success: true, message: "Segmentation data saved successfully." });
   } catch (error) {
     console.error("[Segmentation Apply] Validation failed with error:", error);

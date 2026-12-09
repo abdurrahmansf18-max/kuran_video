@@ -205,7 +205,7 @@ export default function DropdownSelect({
                 })
               ) : (
                 <div className="text-center p-3 text-sm text-muted-foreground">
-                  {isRtl ? "لا توجد نتائج" : "No results found"}
+                  {isRtl ? "لا توجد نتائج" : "Sonuç bulunamadı"}
                 </div>
               )}
             </div>

@@ -11,7 +11,7 @@ export default function VideoCreatorPage() {
   return (
     <div className="min-h-screen bg-background transition-colors duration-300">
       <Navbar />
-      <main className="px-4 py-12 md:py-16">
+      <main id="main-content" className="px-4 py-12 md:py-16">
         <VideoCreatorForm />
       </main>
     </div>

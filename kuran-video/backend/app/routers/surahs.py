@@ -1,17 +1,29 @@
-from fastapi import APIRouter, Depends, HTTPException
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List
 
 from .. import models, schemas
 from ..database import get_db
 
 router = APIRouter()
 
-@router.get("", response_model=List[schemas.Surah])
-@router.get("/", response_model=List[schemas.Surah])
-def read_surahs(skip: int = 0, limit: int = 114, db: Session = Depends(get_db)):
-    surahs = db.query(models.Surah).offset(skip).limit(limit).all()
+
+@router.get("", response_model=list[schemas.Surah])
+@router.get("/", response_model=list[schemas.Surah])
+def read_surahs(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(114, ge=1, le=114),
+    db: Session = Depends(get_db),
+):
+    surahs = (
+        db.query(models.Surah)
+        .order_by(models.Surah.id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
     return surahs
+
 
 @router.get("/{surah_id}", response_model=schemas.SurahWithAyahs)
 def read_surah(surah_id: int, db: Session = Depends(get_db)):

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import fs from "fs/promises";
 import path from "path";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+const PUBLIC_DIR = path.resolve(process.cwd(), "public");
 import quranData from "@/data/quran.json";
 import quranUthmaniDataRaw from "@/data/quran_uthmani.json";
 const quranUthmaniMap = quranUthmaniDataRaw as Record<string, Record<string, string>>;
@@ -169,14 +170,21 @@ async function estimateAudioDurationInFrames(localAudioFile: string) {
 
 async function getVideoDurationInFrames(localVideoFile: string): Promise<number> {
   try {
-    const { stdout } = await execAsync(
-      `ffprobe -v error -select_streams v:0 -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 "${localVideoFile}"`
-    );
+    const { stdout } = await execFileAsync("ffprobe", [
+      "-v", "error",
+      "-select_streams", "v:0",
+      "-show_entries", "stream=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1",
+      localVideoFile,
+    ]);
     let seconds = parseFloat(stdout.trim());
     if (isNaN(seconds) || seconds <= 0) {
-      const { stdout: fmtStdout } = await execAsync(
-        `ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${localVideoFile}"`
-      );
+      const { stdout: fmtStdout } = await execFileAsync("ffprobe", [
+        "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        localVideoFile,
+      ]);
       seconds = parseFloat(fmtStdout.trim());
     }
     if (!isNaN(seconds) && seconds > 0) {
@@ -309,18 +317,19 @@ export async function POST(req: Request) {
     // 1. If background video was downloaded via link from backend
     if (bgVideoFilename && typeof bgVideoFilename === "string") {
       try {
+        const safeBgFilename = path.basename(bgVideoFilename);
         const baseUrl = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://backend:8000";
-        const videoRes = await fetch(`${baseUrl}/api/extraction/download/${bgVideoFilename}`, { cache: "no-store" });
+        const videoRes = await fetch(`${baseUrl}/api/extraction/download/${encodeURIComponent(safeBgFilename)}`, { cache: "no-store" });
         if (videoRes.ok) {
           const videoBuffer = Buffer.from(await videoRes.arrayBuffer());
-          const videoUploadsDir = path.join(process.cwd(), "public", "render-assets", "background-videos");
+          const videoUploadsDir = path.join(PUBLIC_DIR, "render-assets", "background-videos");
           await fs.mkdir(videoUploadsDir, { recursive: true });
-          const localTargetFile = path.join(videoUploadsDir, bgVideoFilename);
+          const localTargetFile = path.join(videoUploadsDir, safeBgFilename);
           await fs.writeFile(localTargetFile, videoBuffer);
 
           localBgVideoFile = localTargetFile;
           backgroundVideoDurationInFrames = await getVideoDurationInFrames(localTargetFile);
-          backgroundVideoPath = `http://localhost:3000/api/serve-audio?file=render-assets/background-videos/${bgVideoFilename}`;
+          backgroundVideoPath = `http://localhost:3000/api/serve-audio?file=render-assets/background-videos/${safeBgFilename}`;
         }
       } catch (err) {
         console.error("[Video Render] Failed to fetch link background video:", err);
@@ -416,19 +425,30 @@ export async function POST(req: Request) {
       const baseUrl = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://backend:8000";
 
       if (usePreparedAudio && preparedAudioLocalPath && preparedJsonStr) {
+        const resolvedPreparedPath = path.isAbsolute(preparedAudioLocalPath)
+          ? path.resolve(preparedAudioLocalPath)
+          : path.resolve(PUBLIC_DIR, preparedAudioLocalPath.replace(/^[/\\]+/, ""));
+        if (!resolvedPreparedPath.startsWith(PUBLIC_DIR + path.sep)) {
+          return NextResponse.json({ error: "Invalid prepared audio path" }, { status: 400 });
+        }
+
         wordTimingsData = JSON.parse(preparedJsonStr);
 
         if (trimStart > 0 || trimEnd > 0) {
           console.log(`[Video Render] Using prepared audio and trimming from ${trimStart}s to ${trimEnd}s...`);
-          const uploadsDir = path.join(process.cwd(), "public", "render-assets", "trimmed-audio");
+          const uploadsDir = path.join(PUBLIC_DIR, "render-assets", "trimmed-audio");
           await fs.mkdir(uploadsDir, { recursive: true });
           const trimmedFilename = `trimmed-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`;
           const trimmedAbsolutePath = path.join(uploadsDir, trimmedFilename);
 
           try {
             const trimDuration = trimEnd > trimStart ? trimEnd - trimStart : 0;
-            const durationArg = trimDuration > 0 ? `-t ${trimDuration}` : "";
-            await execAsync(`ffmpeg -y -i "${preparedAudioLocalPath}" -ss ${trimStart} ${durationArg} -c:a libmp3lame -q:a 2 "${trimmedAbsolutePath}"`);
+            const ffmpegTrimArgs = ["-y", "-i", resolvedPreparedPath, "-ss", String(trimStart)];
+            if (trimDuration > 0) {
+              ffmpegTrimArgs.push("-t", String(trimDuration));
+            }
+            ffmpegTrimArgs.push("-c:a", "libmp3lame", "-q:a", "2", trimmedAbsolutePath);
+            await execFileAsync("ffmpeg", ffmpegTrimArgs);
 
             // We must serve it relative to the public folder
             globalAudioPath = `http://localhost:3000/api/serve-audio?file=render-assets/trimmed-audio/${trimmedFilename}`;
@@ -455,13 +475,10 @@ export async function POST(req: Request) {
         } else {
           // No trimming required, use the prepared audio directly
           console.log(`[Video Render] Using prepared audio without trimming...`);
-          // We must map absolute path back to a relative serve path
-          // The preparedAudioLocalPath is typically something like /app/public/renders/temp_audio/macro_...
-          const relativePathMatch = preparedAudioLocalPath.match(/public[/\\](.*)/);
-          const relativeServePath = relativePathMatch ? relativePathMatch[1].replace(/\\/g, '/') : path.basename(preparedAudioLocalPath);
+          const relativeServePath = path.relative(PUBLIC_DIR, resolvedPreparedPath).replace(/\\/g, "/");
 
           globalAudioPath = `http://localhost:3000/api/serve-audio?file=${relativeServePath}`;
-          globalAudioDurationInFrames = await estimateAudioDurationInFrames(preparedAudioLocalPath);
+          globalAudioDurationInFrames = await estimateAudioDurationInFrames(resolvedPreparedPath);
           apiExtracted = true;
         }
       } else if (audioFilename || (globalAudioPath && customAudio)) {
@@ -793,9 +810,10 @@ export async function POST(req: Request) {
     
     // Ensure the totalDurationInFrames exactly matches globalAudioDurationInFrames when applicable
     let totalDurationInFrames = verses.reduce((sum, verse) => sum + verse.durationInFrames, 0);
-    if (globalAudioPath) {
+    if (globalAudioPath && globalAudioDurationInFrames > 0) {
       totalDurationInFrames = globalAudioDurationInFrames;
     }
+    totalDurationInFrames = Math.max(1, totalDurationInFrames);
 
     // Pre-loop and clean background video so Remotion renders a single continuous stream without stutter or decoder restart!
     if (backgroundVideoPath && localBgVideoFile) {
@@ -805,13 +823,21 @@ export async function POST(req: Request) {
       const loopedPath = path.join(videoUploadsDir, loopedFilename);
 
       try {
-        if (!keepBackgroundVideoAudio) {
-          // Completely strip audio track (-an) so Remotion does not process background audio or cause micro-cuts
-          await execAsync(`ffmpeg -y -stream_loop -1 -i "${localBgVideoFile}" -t ${targetDurationSec} -an -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p "${loopedPath}"`);
-        } else {
-          // Seamlessly loop video AND audio together without any micro-cuts
-          await execAsync(`ffmpeg -y -stream_loop -1 -i "${localBgVideoFile}" -t ${targetDurationSec} -c:v libx264 -preset ultrafast -crf 20 -pix_fmt yuv420p -c:a aac -b:a 128k "${loopedPath}"`);
-        }
+        const loopArgs = !keepBackgroundVideoAudio
+          ? [
+              "-y", "-stream_loop", "-1", "-i", localBgVideoFile,
+              "-t", String(targetDurationSec),
+              "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+              loopedPath,
+            ]
+          : [
+              "-y", "-stream_loop", "-1", "-i", localBgVideoFile,
+              "-t", String(targetDurationSec),
+              "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+              "-c:a", "aac", "-b:a", "128k",
+              loopedPath,
+            ];
+        await execFileAsync("ffmpeg", loopArgs);
         backgroundVideoPath = `http://localhost:3000/api/serve-audio?file=render-assets/background-videos/${loopedFilename}`;
         backgroundVideoDurationInFrames = totalDurationInFrames;
         tempFilesToCleanup.push(loopedPath);

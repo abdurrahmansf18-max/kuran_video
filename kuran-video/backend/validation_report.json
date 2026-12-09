@@ -1,12 +1,12 @@
 {
-  "run_at": "2026-11-10T16:13:18.008999Z",
+  "run_at": "2026-11-25T09:22:59.771210+00:00",
   "source": "Local quran.json + api.alquran.cloud/v1/quran/tr.yazir",
   "validation_reference": "Tanzil.net — Standard Uthmani Quran counts",
   "summary": {
-    "pass": 10,
+    "pass": 11,
     "warn": 0,
-    "fail": 1,
-    "overall": "FAIL"
+    "fail": 0,
+    "overall": "PASS"
   },
   "checks": [
     {
@@ -26,8 +26,8 @@
     },
     {
       "check": "Per-surah ayah counts match Tanzil",
-      "status": "FAIL",
-      "detail": "Surah 96: expected 5, found 19; Surah 107: expected 5, found 7"
+      "status": "PASS",
+      "detail": "All match"
     },
     {
       "check": "No duplicate (surah, ayah) pairs",
@@ -65,8 +65,6 @@
       "detail": "Match"
     }
   ],
-  "issues": [
-    "[FAIL] Per-surah ayah counts match Tanzil: Surah 96: expected 5, found 19; Surah 107: expected 5, found 7"
-  ],
+  "issues": [],
   "warnings": []
 }

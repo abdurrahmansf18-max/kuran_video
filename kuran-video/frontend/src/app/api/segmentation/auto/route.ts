@@ -174,9 +174,9 @@ async function callAI(prompt: string): Promise<string> {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { surah, ayah, translation, arabicWordCount } = body;
+    const { surah, ayah, translation, arabicWordCount, isPuaFont = false } = body;
     
-    console.log(`[Auto Segmentation Debug] Received request for Surah ${surah} Ayah ${ayah} with arabicWordCount: ${arabicWordCount}`);
+    console.log(`[Auto Segmentation Debug] Received request for Surah ${surah} Ayah ${ayah} with arabicWordCount: ${arabicWordCount}, isPuaFont: ${Boolean(isPuaFont)}`);
 
     if (!surah || !ayah || !translation || !arabicWordCount) {
       return NextResponse.json(
@@ -258,10 +258,9 @@ export async function POST(req: Request) {
           continue;
         }
 
-        // --- PUA MAPPING LOGIC ---
-        // The AI returned normal word counts (e.g. 6, 6, 7). We must map them to PUA counts (e.g. 7, 7, 8).
-        if (quranWords.length > 0) {
-          // Get the actual PUA word count from quran.json (source of truth for QuranVideo.tsx)
+        // --- WORD COUNT RECONCILIATION (PUA vs UTHMANI) ---
+        if (isPuaFont && quranWords.length > 0) {
+          // Map normal word counts to PUA glyph counts from quran.json
           const localSurahs = quranData as any[];
           const localSurah = localSurahs.find((s: any) => s.id === surah);
           const localVerse = localSurah?.verses?.find((v: any) => v.id === ayah);
@@ -274,20 +273,33 @@ export async function POST(req: Request) {
             for (let j = 0; j < count; j++) {
               if (wordIdx < quranWords.length) {
                 const w = quranWords[wordIdx];
-                // if code_v2 exists, use its length (number of PUA characters), otherwise default to 1
                 const puaLen = w.code_v2 ? w.code_v2.length : 1;
                 puaSum += puaLen;
                 wordIdx++;
               }
             }
-            mappings[i].arabic_unit_count = puaSum;
+            mappings[i].arabic_unit_count = Math.max(1, puaSum);
           }
-          // Fallback check: ensure total PUA sum matches the actual PUA word count from quran.json
           const totalPua = mappings.reduce((sum, m) => sum + m.arabic_unit_count, 0);
           if (totalPua !== targetPuaCount) {
-             const diff = targetPuaCount - totalPua;
-             mappings[mappings.length - 1].arabic_unit_count += diff;
-             console.log(`[Auto Segmentation] PUA adjustment: ${totalPua} -> ${targetPuaCount} (diff: ${diff})`);
+            const diff = targetPuaCount - totalPua;
+            mappings[mappings.length - 1].arabic_unit_count = Math.max(1, mappings[mappings.length - 1].arabic_unit_count + diff);
+            console.log(`[Auto Segmentation] PUA adjustment: ${totalPua} -> ${targetPuaCount} (diff: ${diff})`);
+          }
+        } else {
+          // Standard Uthmani font: ensure total matches arabicWordCount exactly
+          const totalNow = mappings.reduce((sum, m) => sum + m.arabic_unit_count, 0);
+          if (totalNow !== arabicWordCount && mappings.length > 0) {
+            let assigned = 0;
+            for (let i = 0; i < mappings.length; i++) {
+              if (i === mappings.length - 1) {
+                mappings[i].arabic_unit_count = Math.max(1, arabicWordCount - assigned);
+              } else {
+                const scaled = Math.max(1, Math.round((mappings[i].arabic_unit_count / totalNow) * arabicWordCount));
+                mappings[i].arabic_unit_count = scaled;
+                assigned += scaled;
+              }
+            }
           }
         }
 
@@ -309,7 +321,9 @@ export async function POST(req: Request) {
     const localSurahs = quranData as any[];
     const localSurah = localSurahs.find((s: any) => s.id === surah);
     const localVerse = localSurah?.verses?.find((v: any) => v.id === ayah);
-    const puaWordCount = localVerse ? localVerse.text.trim().split(/\s+/).length : arabicWordCount;
+    const targetWordCount = isPuaFont
+      ? (localVerse ? localVerse.text.trim().split(/\s+/).length : arabicWordCount)
+      : arabicWordCount;
     
     // Removed "ۖ" (Sal - permissible but better to continue)
     // Removed "ۙ" (La - strictly do not stop)
@@ -320,11 +334,14 @@ export async function POST(req: Request) {
       const words = quranWords.filter((w: any) => w.char_type_name !== "end");
       let currentCount = 0;
       for (let i = 0; i < words.length; i++) {
-        const codeV2 = words[i].code_v2 || "";
-        const numCodes = [...codeV2.trim()].length;
-        currentCount += numCodes;
-        
         const text = words[i].text_uthmani || "";
+        if (isPuaFont) {
+          const codeV2 = words[i].code_v2 || "";
+          currentCount += [...codeV2.trim()].length || 1;
+        } else {
+          currentCount += text.trim() ? text.trim().split(/\s+/).length : 1;
+        }
+        
         const hasWaqf = waqfMarks.some(mark => text.includes(mark));
         if (hasWaqf && i !== words.length - 1) {
           splits.push(currentCount);
@@ -336,21 +353,31 @@ export async function POST(req: Request) {
       }
       
       if (splits.length > 0) {
-        let sumBeforeLast = 0;
-        for (let j = 0; j < splits.length - 1; j++) sumBeforeLast += splits[j];
-        splits[splits.length - 1] = Math.max(1, puaWordCount - sumBeforeLast);
+        const rawSum = splits.reduce((sum, n) => sum + n, 0) || 1;
+        if (rawSum !== targetWordCount) {
+          let assigned = 0;
+          for (let j = 0; j < splits.length; j++) {
+            if (j === splits.length - 1) {
+              splits[j] = Math.max(1, targetWordCount - assigned);
+            } else {
+              const scaled = Math.max(1, Math.round((splits[j] / rawSum) * targetWordCount));
+              splits[j] = scaled;
+              assigned += scaled;
+            }
+          }
+        }
       }
     }
 
     let newCounts = splits.length > 1 ? splits : [];
     
     if (newCounts.length === 0) {
-      const parts = puaWordCount > 15 ? 3 : 2;
-      const arabicPerPart = Math.ceil(puaWordCount / parts);
-      let remaining = puaWordCount;
+      const parts = targetWordCount > 15 ? 3 : 2;
+      const arabicPerPart = Math.ceil(targetWordCount / parts);
+      let remaining = targetWordCount;
       for (let i = 0; i < parts; i++) {
         if (i === parts - 1) {
-          newCounts.push(remaining);
+          newCounts.push(Math.max(1, remaining));
         } else {
           newCounts.push(arabicPerPart);
           remaining -= arabicPerPart;
@@ -367,7 +394,7 @@ export async function POST(req: Request) {
       if (i === newCounts.length - 1) {
         chunkTranslation = transWords.slice(currentTransWordIdx).join(" ");
       } else {
-        const ratio = newCounts[i] / puaWordCount;
+        const ratio = newCounts[i] / targetWordCount;
         const wordsToTake = Math.max(1, Math.round(transWords.length * ratio));
         chunkTranslation = transWords.slice(currentTransWordIdx, currentTransWordIdx + wordsToTake).join(" ");
         currentTransWordIdx += wordsToTake;
@@ -379,7 +406,7 @@ export async function POST(req: Request) {
       });
     }
 
-    console.log(`[Auto Segmentation] Fallback: distributed ${puaWordCount} PUA words across ${newCounts.length} segments using Waqf marks`);
+    console.log(`[Auto Segmentation] Fallback: distributed ${targetWordCount} ${isPuaFont ? "PUA" : "Uthmani"} words across ${newCounts.length} segments using Waqf marks`);
 
     return NextResponse.json({ 
       success: true, 

@@ -4,6 +4,7 @@ os.environ["HF_HOME"] = "/app/data/huggingface_cache"
 import sys
 import json
 import logging
+import math
 import argparse
 import urllib.request
 import subprocess
@@ -191,6 +192,109 @@ def fetch_surah_texts(surah_id):
     
     return ayahs
 
+def _build_ayah_word_entries(ayahs_text, ayah_num, word_slice=None):
+    uthmani_words = ayahs_text[ayah_num]["uthmani"]
+    clean_words = ayahs_text[ayah_num]["clean"]
+    min_len = min(len(uthmani_words), len(clean_words))
+    indices = range(min_len)
+    if word_slice is not None:
+        indices = list(indices)[word_slice]
+
+    entries = []
+    for i in indices:
+        clean_word = clean_words[i]
+        uthmani_word = uthmani_words[i]
+        phonetic_word = HUROOF_MUQATTAAH.get(clean_word, clean_word)
+        entries.append({
+            "ayah": ayah_num,
+            "w": uthmani_word,
+            "clean": clean_word,
+            "phonetic": phonetic_word,
+        })
+    return entries
+
+
+def _run_forced_alignment(model, clip_path, aligned_words_mapping, start_ayah, end_ayah):
+    exact_text_clean = " ".join(w["phonetic"] for w in aligned_words_mapping)
+    result = model.align(str(clip_path), exact_text_clean, language="ar", vad=True)
+
+    whisper_words = []
+    for segment in result.segments:
+        for w in segment.words:
+            whisper_words.append(w)
+
+    target_start_time = None
+    target_end_time = None
+    prev_word_end_time = 0.0
+    next_word_start_time = None
+    target_ayah_words = []
+
+    w_idx = 0
+    for mapped in aligned_words_mapping:
+        expected_clean = mapped["phonetic"]
+        expected_len = len(expected_clean.replace(" ", ""))
+        if expected_len == 0:
+            continue
+
+        word_start = None
+        word_end = None
+        matched_chars = 0
+
+        while w_idx < len(whisper_words) and matched_chars < expected_len:
+            curr_w = whisper_words[w_idx]
+            curr_text = curr_w.word.strip().replace(" ", "")
+            if curr_text:
+                if word_start is None:
+                    word_start = curr_w.start
+                word_end = curr_w.end
+                matched_chars += len(curr_text)
+            w_idx += 1
+
+        if word_start is None:
+            continue
+
+        if mapped["ayah"] < start_ayah:
+            prev_word_end_time = word_end
+        elif start_ayah <= mapped["ayah"] <= end_ayah:
+            if target_start_time is None:
+                target_start_time = word_start
+            target_end_time = word_end
+            target_ayah_words.append({
+                "ayah": mapped["ayah"],
+                "w": mapped["w"],
+                "start": word_start,
+                "end": word_end,
+            })
+        elif mapped["ayah"] > end_ayah:
+            if next_word_start_time is None:
+                next_word_start_time = word_start
+
+    expected_words = len([w for w in aligned_words_mapping if start_ayah <= w["ayah"] <= end_ayah])
+    actual_words = len(target_ayah_words)
+    non_zero_words = sum(1 for w in target_ayah_words if w["end"] > w["start"])
+    match_ratio = actual_words / max(1, expected_words)
+    non_zero_ratio = non_zero_words / max(1, expected_words)
+    aligned_span = (
+        (target_end_time - target_start_time)
+        if (target_start_time is not None and target_end_time is not None)
+        else 0.0
+    )
+
+    return {
+        "target_start_time": target_start_time,
+        "target_end_time": target_end_time,
+        "prev_word_end_time": prev_word_end_time,
+        "next_word_start_time": next_word_start_time,
+        "target_ayah_words": target_ayah_words,
+        "expected_words": expected_words,
+        "actual_words": actual_words,
+        "non_zero_words": non_zero_words,
+        "match_ratio": match_ratio,
+        "non_zero_ratio": non_zero_ratio,
+        "aligned_span": aligned_span,
+    }
+
+
 def extract_clip(reciter_id, surah_id, start_ayah, end_ayah, pad_seconds=0.0):
     if reciter_id not in RECITERS_MP3QURAN:
         logger.error(f"Reciter '{reciter_id}' not found.")
@@ -199,7 +303,7 @@ def extract_clip(reciter_id, surah_id, start_ayah, end_ayah, pad_seconds=0.0):
     clip_name = f"{reciter_id}_{surah_id:03d}_{start_ayah}-{end_ayah}"
     final_clip_path = OUTPUT_DIR / f"{clip_name}.mp3"
     final_json_path = OUTPUT_DIR / f"{clip_name}.json"
-    
+
     if final_json_path.exists():
         logger.info(f"Existing JSON found at {final_json_path}. Deleting to ensure fresh extraction.")
         final_json_path.unlink()
@@ -208,14 +312,15 @@ def extract_clip(reciter_id, surah_id, start_ayah, end_ayah, pad_seconds=0.0):
 
     logger.info("=== Phase 1: Preparation ===")
     full_audio_path = None
-    macro_clip_path = None
-    
+    align_clip_path = None
+    retry_clip_path = None
+
     try:
         full_audio_path = download_full_surah(reciter_id, surah_id)
         ayahs_text = fetch_surah_texts(surah_id)
-        
+
         if start_ayah not in ayahs_text or end_ayah not in ayahs_text:
-            logger.error(f"Ayah bounds error.")
+            logger.error("Ayah bounds error.")
             return None
 
         logger.info("=== Phase 2: Macro-Alignment (Mp3Quran API) ===")
@@ -223,7 +328,6 @@ def extract_clip(reciter_id, surah_id, start_ayah, end_ayah, pad_seconds=0.0):
         req = urllib.request.Request(timing_url, headers={'User-Agent': 'Mozilla/5.0'})
         with urllib.request.urlopen(req, timeout=15) as response:
             api_data = json.loads(response.read().decode())
-            # Some versions of API return list, some return {"times": [...]}
             if isinstance(api_data, dict) and "times" in api_data:
                 timings = api_data["times"]
             elif isinstance(api_data, dict) and "ayat_timing" in api_data:
@@ -231,337 +335,327 @@ def extract_clip(reciter_id, surah_id, start_ayah, end_ayah, pad_seconds=0.0):
             elif isinstance(api_data, list):
                 timings = api_data
             else:
-                # Try to find any list in the response
                 timings = next((v for v in api_data.values() if isinstance(v, list)), [])
-            
+
         if not timings:
             logger.error("Failed to parse timings array from Mp3Quran API")
             return None
-        
 
-        # First find target timings
-        target_start_timing = next((t for t in timings if t["ayah"] == start_ayah), None)
-        target_end_timing = next((t for t in timings if t["ayah"] == end_ayah), None)
+        timings_by_ayah = {t["ayah"]: t for t in timings if "ayah" in t}
+        target_start_timing = timings_by_ayah.get(start_ayah)
+        target_end_timing = timings_by_ayah.get(end_ayah)
         if not target_start_timing or not target_end_timing:
             logger.error("Target timing data not found.")
             return None
 
         # --- PROPORTIONAL SCALING FIX ---
         api_total_duration = float(timings[-1]["end_time"]) / 1000.0
-        
+
         actual_duration = api_total_duration
         try:
-            probe_cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(full_audio_path)]
+            probe_cmd = [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(full_audio_path),
+            ]
             probe_out = subprocess.check_output(probe_cmd, text=True).strip()
             if probe_out:
                 actual_duration = float(probe_out)
         except Exception as e:
             logger.warning(f"Could not get actual duration from ffprobe: {e}")
-            
+
         ratio = 1.0
         if abs(actual_duration - api_total_duration) > (0.05 * api_total_duration):
             ratio = actual_duration / api_total_duration
-            logger.info(f"Timing mismatch detected. Scaling timings by ratio: {ratio:.4f} (Actual: {actual_duration}s, API: {api_total_duration}s)")
-            
-        # Calculate precise macro boundaries based on pad_seconds
-        # We add 5.0s of extra margin to give Whisper acoustic context
-        macro_start = max(0, (float(target_start_timing["start_time"]) / 1000.0 * ratio) - pad_seconds - 5.0)
-        macro_end = min(actual_duration, (float(target_end_timing["end_time"]) / 1000.0 * ratio) + pad_seconds + 5.0)
-        
-        # For last verses, add extra padding since there's no next ayah timing to bound us
-        if end_ayah == len(ayahs_text):
-            macro_end = min(actual_duration, macro_end + 5.0)
-            
-        # Dynamically determine pad_start and pad_end by finding which ayahs are inside [macro_start, macro_end]
-        pad_start = 1
-        for t in timings:
-            if float(t["end_time"]) / 1000.0 * ratio > macro_start:
-                pad_start = t["ayah"]
-                break
-                
-        pad_end = len(ayahs_text)
-        for t in reversed(timings):
-            if float(t["start_time"]) / 1000.0 * ratio < macro_end:
-                pad_end = t["ayah"]
-                break
-                
-        # Ensure pad_start/end are reasonable and include target
-        if pad_start == 0: pad_start = 1
-        pad_start = min(max(1, pad_start), start_ayah)
-        pad_end = max(min(len(ayahs_text), pad_end), end_ayah)
-        
-        logger.info(f"Target verses: {start_ayah}-{end_ayah}. Extracted macro covers text: {pad_start}-{pad_end}.")
-        
-        macro_duration = macro_end - macro_start
-        
-        macro_clip_path = WORK_DIR / f"macro_{clip_name}.wav"
-        
-        # Use -ss after -i for accurate output seeking. 
-        # We output to WAV format because WAV is uncompressed and guarantees 
-        # mathematically perfect fast-seeking (-ss before -i) in Phase 5.
-        # This completely fixes the "audio starts too early/late" VBR MP3 bug.
-        ffmpeg_cmd = [
-            "ffmpeg", "-y",
-            "-i", str(full_audio_path),
-            "-ss", str(macro_start),
-            "-t", str(macro_duration),
-            "-vn",
-            "-acodec", "pcm_s16le", "-ar", "44100", str(macro_clip_path)
-        ]
-        
-        subprocess.run(ffmpeg_cmd, check=True)
-        
-        # Validate the output file is not empty
-        if not macro_clip_path.exists() or macro_clip_path.stat().st_size < 1024:
-            logger.error("Macro clip empty after output seeking. Cannot proceed.")
-            return None
-        
-        try:
-            probe_result = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
-                                           "format=duration", "-of",
-                                           "default=noprint_wrappers=1:nokey=1", str(macro_clip_path)],
-                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=True)
-            actual_macro_duration = float(probe_result.stdout.strip())
-        except Exception as e:
-            logger.warning(f"Failed to get actual_macro_duration with ffprobe: {e}")
-            actual_macro_duration = macro_end - macro_start
+            logger.info(
+                f"Timing mismatch detected. Scaling timings by ratio: {ratio:.4f} "
+                f"(Actual: {actual_duration}s, API: {api_total_duration}s)"
+            )
 
-        logger.info("=== Phase 3: Text Padding for Alignment ===")
+        api_start = float(target_start_timing["start_time"]) / 1000.0 * ratio
+        api_end = float(target_end_timing["end_time"]) / 1000.0 * ratio
+        expected_target_duration = max(0.5, api_end - api_start)
+
+        # Decouple tight alignment window (+/- 3s) from user-requested pad_seconds (e.g. 10s).
+        # This prevents long adjacent ayahs (like Al-Baqarah 2:282) from overflowing the aligner.
+        align_margin_before = 3.0
+        align_margin_after = 6.0 if end_ayah == len(ayahs_text) else 3.0
+        align_start = max(0.0, api_start - align_margin_before)
+        align_end = min(actual_duration, api_end + align_margin_after)
+        align_duration = max(0.5, align_end - align_start)
+
+        align_clip_path = WORK_DIR / f"align_{clip_name}.wav"
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", str(full_audio_path),
+                "-ss", str(align_start),
+                "-t", str(align_duration),
+                "-vn",
+                "-acodec", "pcm_s16le", "-ar", "44100",
+                str(align_clip_path),
+            ],
+            check=True,
+        )
+
+        if not align_clip_path.exists() or align_clip_path.stat().st_size < 1024:
+            logger.error("Alignment clip empty after output seeking. Cannot proceed.")
+            return None
+
+        logger.info("=== Phase 3: Proportional Context Text for Alignment ===")
         aligned_words_mapping = []
-        text_for_whisper = []
-        
-        for a in range(pad_start, pad_end + 1):
-            uthmani_words = ayahs_text[a]["uthmani"]
-            clean_words = ayahs_text[a]["clean"]
-            
-            min_len = min(len(uthmani_words), len(clean_words))
-            for i in range(min_len):
-                clean_word = clean_words[i]
-                uthmani_word = uthmani_words[i]
-                
-                phonetic_word = HUROOF_MUQATTAAH.get(clean_word, clean_word)
-                
-                text_for_whisper.append(phonetic_word)
-                aligned_words_mapping.append({
-                    "ayah": a, 
-                    "w": uthmani_word, 
-                    "clean": clean_word,
-                    "phonetic": phonetic_word
-                })
-                
-        # To absorb any Ta'awwudh or Basmalah audio present in the padded macro_clip
-        # before the first mapped ayah, we prepend them as dummy words ONLY if pad_start == 1.
-        if pad_start == 1:
-            if surah_id == 1:
-                dummy_text = "أعوذ بالله من الشيطان الرجيم"
+
+        # Leading context: only include the tail fraction of the previous ayah that actually falls in [align_start, api_start]
+        if start_ayah == 1:
+            if align_start < 1.0:
+                if surah_id == 1:
+                    dummy_text = "أعوذ بالله من الشيطان الرجيم"
+                else:
+                    dummy_text = "أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم"
+                for w in dummy_text.split():
+                    aligned_words_mapping.append({"ayah": -1, "w": w, "clean": w, "phonetic": w})
+        elif align_start < api_start and (start_ayah - 1) in ayahs_text:
+            prev_ayah = start_ayah - 1
+            prev_t = timings_by_ayah.get(prev_ayah)
+            prev_dur = (
+                max(0.5, (float(prev_t["end_time"]) - float(prev_t["start_time"])) / 1000.0 * ratio)
+                if prev_t
+                else 10.0
+            )
+            overlap_before = max(0.0, api_start - align_start)
+            frac_before = min(1.0, overlap_before / prev_dur)
+            prev_total = min(len(ayahs_text[prev_ayah]["uthmani"]), len(ayahs_text[prev_ayah]["clean"]))
+            if frac_before >= 0.85 and prev_total <= 25:
+                k_prev = prev_total
             else:
-                dummy_text = "أعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم"
-            dummy_words = list(reversed(dummy_text.split())) # reverse to insert at 0 properly
-            
-            # Prepend dummy words to the mapping so indices match perfectly
-            for w in dummy_words:
-                aligned_words_mapping.insert(0, {"ayah": -1, "w": w, "clean": w, "phonetic": w})
-                text_for_whisper.insert(0, w)
-                
-        # To absorb any "Sadaqallahul Adheem" audio present at the very end of the surah
-        if pad_end == len(ayahs_text):
-            dummy_end_text = "صدق الله العظيم"
-            for w in dummy_end_text.split():
+                k_prev = min(prev_total, max(3, min(15, math.ceil(prev_total * frac_before) + 2)))
+            aligned_words_mapping.extend(_build_ayah_word_entries(ayahs_text, prev_ayah, slice(-k_prev, None)))
+
+        # Target ayahs (full text)
+        for a in range(start_ayah, end_ayah + 1):
+            aligned_words_mapping.extend(_build_ayah_word_entries(ayahs_text, a))
+
+        # Trailing context: only include the head fraction of the next ayah that actually falls in [api_end, align_end]
+        if end_ayah == len(ayahs_text):
+            for w in "صدق الله العظيم".split():
                 aligned_words_mapping.append({"ayah": 999, "w": w, "clean": w, "phonetic": w})
-                text_for_whisper.append(w)
-            
-        exact_text_clean = " ".join(text_for_whisper)
+        elif align_end > api_end and (end_ayah + 1) in ayahs_text:
+            next_ayah = end_ayah + 1
+            next_t = timings_by_ayah.get(next_ayah)
+            next_dur = (
+                max(0.5, (float(next_t["end_time"]) - float(next_t["start_time"])) / 1000.0 * ratio)
+                if next_t
+                else 10.0
+            )
+            overlap_after = max(0.0, align_end - api_end)
+            frac_after = min(1.0, overlap_after / next_dur)
+            next_total = min(len(ayahs_text[next_ayah]["uthmani"]), len(ayahs_text[next_ayah]["clean"]))
+            if frac_after >= 0.85 and next_total <= 25:
+                k_next = next_total
+            else:
+                k_next = min(next_total, max(3, min(15, math.ceil(next_total * frac_after) + 2)))
+            aligned_words_mapping.extend(_build_ayah_word_entries(ayahs_text, next_ayah, slice(0, k_next)))
+
+        logger.info(
+            f"Target verses: {start_ayah}-{end_ayah} (API {api_start:.2f}s-{api_end:.2f}s, "
+            f"align window {align_start:.2f}s-{align_end:.2f}s, total align words={len(aligned_words_mapping)})."
+        )
 
         logger.info("=== Phase 4: Micro-Alignment (Stable Whisper) ===")
         model = get_whisper_model('large-v3')
         try:
-            # Enable Voice Activity Detection (VAD) to force Whisper to align word boundaries 
-            # based on actual physical voice stopping, rather than linguistic guessing.
-            # This is crucial for Tajweed (Madds) which otherwise get cut early.
-            result = model.align(str(macro_clip_path), exact_text_clean, language='ar', vad=True)
+            align_info = _run_forced_alignment(model, align_clip_path, aligned_words_mapping, start_ayah, end_ayah)
         except Exception as e:
             import traceback
             logger.error(f"Alignment crashed: {e}")
             logger.error(traceback.format_exc())
             raise e
-        
-        # Flatten whisper words
-        whisper_words = []
-        for segment in result.segments:
-            for w in segment.words:
-                whisper_words.append(w)
-                
-        # Extract target Ayah boundaries within the macro clip
-        target_start_time = None
-        target_end_time = None
-        prev_word_end_time = 0.0
-        next_word_start_time = None
-        
-        target_ayah_words = []
-        
-        w_idx = 0
-        for mapped in aligned_words_mapping:
-            expected_clean = mapped["phonetic"]
-            expected_len = len(expected_clean.replace(" ", ""))
-            if expected_len == 0: continue
-                
-            word_start = None
-            word_end = None
-            matched_chars = 0
-            
-            while w_idx < len(whisper_words) and matched_chars < expected_len:
-                curr_w = whisper_words[w_idx]
-                curr_text = curr_w.word.strip().replace(" ", "")
-                if curr_text:
-                    if word_start is None:
-                        word_start = curr_w.start
-                    word_end = curr_w.end
-                    matched_chars += len(curr_text)
-                w_idx += 1
-                
-            if word_start is None: continue
 
-            if mapped["ayah"] < start_ayah:
-                prev_word_end_time = word_end
-            elif start_ayah <= mapped["ayah"] <= end_ayah:
-                if target_start_time is None:
-                    target_start_time = word_start
-                target_end_time = word_end
-                target_ayah_words.append({
-                    "ayah": mapped["ayah"],
-                    "w": mapped["w"], # Original Uthmani word
-                    "start": word_start,
-                    "end": word_end
-                })
-            elif mapped["ayah"] > end_ayah:
-                if next_word_start_time is None:
-                    next_word_start_time = word_start
+        logger.info(
+            f"Alignment matched {align_info['actual_words']}/{align_info['expected_words']} words "
+            f"({align_info['match_ratio']*100:.1f}%), non-zero={align_info['non_zero_words']} "
+            f"({align_info['non_zero_ratio']*100:.1f}%), span={align_info['aligned_span']:.2f}s "
+            f"(expected ~{expected_target_duration:.2f}s)"
+        )
 
-        if target_start_time is None:
-            logger.error("Failed to find target Ayahs in alignment.")
-            return None
-            
-        # Validation: Did we actually align most of the target words?
-        expected_words = len([w for w in aligned_words_mapping if start_ayah <= w["ayah"] <= end_ayah])
-        actual_words = len(target_ayah_words)
-        match_ratio = actual_words / max(1, expected_words)
-        
-        logger.info(f"Alignment matched {actual_words}/{expected_words} words ({match_ratio*100:.1f}%)")
-        
-        if match_ratio < 0.5:
-            logger.error(f"Poor alignment match! Only {match_ratio*100:.1f}% of words found. The audio might be too corrupted or the timing ratio shift was too extreme.")
-            return None
+        def _is_alignment_healthy(info):
+            return (
+                info["target_start_time"] is not None
+                and info["match_ratio"] >= 0.7
+                and info["non_zero_ratio"] >= 0.6
+                and info["aligned_span"] >= expected_target_duration * 0.45
+                and info["aligned_span"] <= expected_target_duration * 1.85
+            )
 
-        # Dynamic padding for micro slice
+        active_align_start = align_start
+        if not _is_alignment_healthy(align_info):
+            logger.warning(
+                "Context alignment quality check failed (collapsed words or span drift). "
+                "Retrying on tight target-only window..."
+            )
+            retry_start = max(0.0, api_start - 1.5)
+            retry_end = min(actual_duration, api_end + 1.5)
+            retry_duration = max(0.5, retry_end - retry_start)
+            retry_clip_path = WORK_DIR / f"align_retry_{clip_name}.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    "-i", str(full_audio_path),
+                    "-ss", str(retry_start),
+                    "-t", str(retry_duration),
+                    "-vn",
+                    "-acodec", "pcm_s16le", "-ar", "44100",
+                    str(retry_clip_path),
+                ],
+                check=True,
+            )
+            target_only_mapping = []
+            for a in range(start_ayah, end_ayah + 1):
+                target_only_mapping.extend(_build_ayah_word_entries(ayahs_text, a))
+            retry_info = _run_forced_alignment(model, retry_clip_path, target_only_mapping, start_ayah, end_ayah)
+            logger.info(
+                f"Retry alignment matched {retry_info['actual_words']}/{retry_info['expected_words']} words, "
+                f"non-zero={retry_info['non_zero_words']} ({retry_info['non_zero_ratio']*100:.1f}%), "
+                f"span={retry_info['aligned_span']:.2f}s"
+            )
+            if _is_alignment_healthy(retry_info):
+                align_info = retry_info
+                active_align_start = retry_start
+            else:
+                logger.warning(
+                    "Retry alignment also failed quality check; falling back to exact Mp3Quran API ayah boundaries."
+                )
+                fallback_words = []
+                for a in range(start_ayah, end_ayah + 1):
+                    t_a = timings_by_ayah.get(a)
+                    a_start = float(t_a["start_time"]) / 1000.0 * ratio if t_a else api_start
+                    a_end = float(t_a["end_time"]) / 1000.0 * ratio if t_a else api_end
+                    entries = _build_ayah_word_entries(ayahs_text, a)
+                    per_w = max(0.05, (a_end - a_start) / max(1, len(entries)))
+                    for idx_w, entry in enumerate(entries):
+                        fallback_words.append({
+                            "ayah": a,
+                            "w": entry["w"],
+                            "start": (a_start - api_start) + idx_w * per_w,
+                            "end": (a_start - api_start) + (idx_w + 1) * per_w,
+                        })
+                align_info = {
+                    "target_start_time": 0.0,
+                    "target_end_time": expected_target_duration,
+                    "prev_word_end_time": 0.0,
+                    "next_word_start_time": None,
+                    "target_ayah_words": fallback_words,
+                }
+                active_align_start = api_start
+
+        # Convert aligned boundaries to absolute timestamps in full_audio_path
+        abs_target_start = active_align_start + align_info["target_start_time"]
+        abs_target_end = active_align_start + align_info["target_end_time"]
+        abs_prev_end = (
+            active_align_start + align_info["prev_word_end_time"]
+            if align_info["prev_word_end_time"] > 0
+            else 0.0
+        )
+        abs_next_start = (
+            active_align_start + align_info["next_word_start_time"]
+            if align_info["next_word_start_time"] is not None
+            else None
+        )
+
+        # Dynamic micro-padding around exact speech boundaries
         pad_start_val = 0.250
-        if prev_word_end_time > 0 and prev_word_end_time < target_start_time:
-            silence_gap = target_start_time - prev_word_end_time
+        if abs_prev_end > 0 and abs_prev_end < abs_target_start:
+            silence_gap = abs_target_start - abs_prev_end
             pad_start_val = min(0.300, silence_gap * 0.9)
-        micro_slice_start = max(0, target_start_time - pad_start_val - pad_seconds)
 
-        if next_word_start_time is not None and next_word_start_time > target_end_time:
-            # Capture any repetitions by ending the slice right before the NEXT ayah starts
-            micro_slice_end = next_word_start_time - 0.050
-            pad_end_val = micro_slice_end - target_end_time
+        if abs_next_start is not None and abs_next_start > abs_target_end:
+            next_gap = abs_next_start - abs_target_end - 0.050
+            pad_end_val = min(2.0, max(0.250, next_gap))
         else:
-            # If there is no next ayah (and no dummy end words were matched),
-            # use a safe bounded padding after the last detected word.
-            remaining = actual_macro_duration - target_end_time
-            safe_padding = min(2.0, max(0.5, remaining * 0.5))
-            micro_slice_end = target_end_time + safe_padding
-            pad_end_val = safe_padding
-            
-        # Ensure micro_slice_end doesn't go below target_end_time
-        if micro_slice_end < target_end_time:
-            micro_slice_end = target_end_time + 0.250
-            pad_end_val = 0.250
-        
-        # Safety cap: never exceed the actual macro clip duration
-        if micro_slice_end > actual_macro_duration:
-            micro_slice_end = actual_macro_duration
-            pad_end_val = micro_slice_end - target_end_time
-        
-        # Ensure pad_end_val is never negative
-        if pad_end_val < 0:
-            pad_end_val = 0.150
+            remaining = actual_duration - abs_target_end
+            pad_end_val = min(2.0, max(0.500, remaining * 0.5))
 
-        micro_slice_end += pad_seconds
-        pad_end_val += pad_seconds
-        micro_slice_end = min(micro_slice_end, actual_macro_duration)
-        
-        logger.info(f"[TIMING] target_start={target_start_time:.3f}s, target_end={target_end_time:.3f}s")
-        logger.info(f"[TIMING] micro_slice: {micro_slice_start:.3f}s -> {micro_slice_end:.3f}s (duration={micro_slice_end - micro_slice_start:.3f}s)")
-        logger.info(f"[TIMING] next_word_start_time={'None' if next_word_start_time is None else f'{next_word_start_time:.3f}s'}")
-        logger.info(f"[TIMING] actual_macro_duration={actual_macro_duration:.3f}s, pad_end_val={pad_end_val:.3f}s")
-            
-        # Calculate exact duration for fade-out
-        clip_duration = micro_slice_end - micro_slice_start
-        # Fade in 150ms, fade out 150ms (or less if padding is very small)
-        fade_in_dur = min(0.150, pad_start_val)
-        fade_out_dur = min(0.150, pad_end_val)
-        fade_out_start = clip_duration - fade_out_dur
-        
+        final_slice_start = max(0.0, abs_target_start - pad_start_val - pad_seconds)
+        final_slice_end = min(actual_duration, abs_target_end + pad_end_val + pad_seconds)
+        if final_slice_end <= final_slice_start:
+            final_slice_end = min(actual_duration, abs_target_end + 0.5)
+
+        clip_duration = final_slice_end - final_slice_start
+
+        logger.info(f"[TIMING] abs_target={abs_target_start:.3f}s -> {abs_target_end:.3f}s (span={abs_target_end - abs_target_start:.3f}s)")
+        logger.info(f"[TIMING] final_slice={final_slice_start:.3f}s -> {final_slice_end:.3f}s (duration={clip_duration:.3f}s, pad_seconds={pad_seconds:.1f}s)")
+
+        # Fade in/out 150ms
+        fade_in_dur = min(0.150, pad_start_val + pad_seconds)
+        fade_out_dur = min(0.150, pad_end_val + pad_seconds)
+        fade_out_start = max(0.0, clip_duration - fade_out_dur)
         audio_filter = f"afade=t=in:st=0:d={fade_in_dur:.3f},afade=t=out:st={fade_out_start:.3f}:d={fade_out_dur:.3f}"
-        
-        logger.info("=== Phase 5: Micro-Slicing Audio ===")
-        subprocess.run([
-            "ffmpeg", "-y",
-            "-ss", str(micro_slice_start),
-            "-i", str(macro_clip_path), 
-            "-t", str(clip_duration), 
-            "-vn",
-            "-af", audio_filter,
-            "-b:a", "192k", str(final_clip_path)
-        ])
-        
+
+        logger.info("=== Phase 5: Micro-Slicing Audio (Accurate Output Seek) ===")
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", str(full_audio_path),
+                "-ss", str(final_slice_start),
+                "-t", str(clip_duration),
+                "-vn",
+                "-af", audio_filter,
+                "-b:a", "192k",
+                str(final_clip_path),
+            ],
+            check=True,
+        )
+
         logger.info("=== Phase 6: JSON Generation ===")
         verses = {}
-        for word_data in target_ayah_words:
+        for word_data in align_info["target_ayah_words"]:
             a_id = str(word_data["ayah"])
             if a_id not in verses:
                 verses[a_id] = {"words": []}
-                
-            # Shift timestamps relative to micro_slice_start
-            shifted_start = word_data["start"] - micro_slice_start
-            shifted_end = word_data["end"] - micro_slice_start
-            
+
+            # Convert to absolute surah timeline, then shift relative to final_slice_start
+            abs_w_start = active_align_start + word_data["start"]
+            abs_w_end = active_align_start + word_data["end"]
+            shifted_start = abs_w_start - final_slice_start
+            shifted_end = abs_w_end - final_slice_start
+
             verses[a_id]["words"].append({
                 "w": word_data["w"],
-                "start": int(max(0, shifted_start) * 1000),
-                "end": int(shifted_end * 1000)
+                "start": int(max(0.0, shifted_start) * 1000),
+                "end": int(max(0.0, shifted_end) * 1000),
             })
-            
-        # Post-process to fix gaps caused by repetitions
+
+        # Post-process to smooth tiny silence gaps
         for a_id, v_data in verses.items():
             words = v_data["words"]
             for i in range(1, len(words)):
-                gap = words[i]["start"] - words[i-1]["end"]
-                # If there is a silence gap between words, bridge it smoothly so text highlight/visibility doesn't flicker
-                if gap > 0 and gap < 800:
-                    words[i-1]["end"] = words[i]["start"]
+                gap = words[i]["start"] - words[i - 1]["end"]
+                if 0 < gap < 800:
+                    words[i - 1]["end"] = words[i]["start"]
 
         final_json = {
             "surah": surah_id,
             "start_ayah": start_ayah,
             "end_ayah": end_ayah,
             "reciter": reciter_id,
-            "verses": verses
+            "verses": verses,
         }
-        
+
         with open(final_json_path, "w", encoding="utf-8") as f:
             json.dump(final_json, f, ensure_ascii=False, indent=2)
         logger.info(f"JSON written successfully to {final_json_path}")
-        
+
         logger.info(f"Done. Extracted: {final_clip_path}")
         return str(final_clip_path), str(final_json_path)
 
     finally:
         logger.info("=== Phase 7: Cleanup ===")
         try:
-            # Clean macro clip
-            if macro_clip_path and macro_clip_path.exists(): macro_clip_path.unlink()
-            # Clean full audio as requested by the user (make it temporary)
-            if 'full_audio_path' in locals() and full_audio_path and full_audio_path.exists(): full_audio_path.unlink()
+            if align_clip_path and align_clip_path.exists():
+                align_clip_path.unlink()
+            if retry_clip_path and retry_clip_path.exists():
+                retry_clip_path.unlink()
+            if full_audio_path and full_audio_path.exists():
+                full_audio_path.unlink()
         except Exception as e:
             logger.warning(f"Cleanup error: {e}")
 

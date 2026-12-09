@@ -71,8 +71,8 @@ export default function AyahSearch({ onSelect, isArabic }: AyahSearchProps) {
   return (
     <div className={`relative w-full mb-6 ${isOpen ? "z-50" : ""}`} ref={wrapperRef} dir={isArabic ? "rtl" : "ltr"}>
       <div className="relative">
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-          <MagnifyingGlassIcon className={`h-5 w-5 text-muted-foreground ${isArabic ? 'right-3 left-auto' : 'left-3'}`} />
+        <div className={`absolute inset-y-0 flex items-center pointer-events-none ${isArabic ? "right-0 pr-3" : "left-0 pl-3"}`}>
+          <MagnifyingGlassIcon className="h-5 w-5 text-muted-foreground" />
         </div>
         <input
           type="text"

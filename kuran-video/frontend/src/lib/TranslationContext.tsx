@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 export type TranslationOption = {
   id: string;
@@ -31,6 +31,7 @@ const TranslationContext = createContext<TranslationContextType | undefined>(und
 export function TranslationProvider({ children }: { children: React.ReactNode }) {
   const [selectedTranslationId, setSelectedTranslationIdState] = useState<string>(DEFAULT_TRANSLATION_ID);
   const [translationsCache, setTranslationsCache] = useState<Record<string, Record<string, string>>>({});
+  const cacheRef = useRef<Record<string, Record<string, string>>>({});
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
@@ -40,7 +41,7 @@ export function TranslationProvider({ children }: { children: React.ReactNode })
     }
   }, []);
 
-  const setSelectedTranslationId = React.useCallback((id: string) => {
+  const setSelectedTranslationId = useCallback((id: string) => {
     if (TRANSLATION_OPTIONS.some((t) => t.id === id)) {
       setSelectedTranslationIdState(id);
       localStorage.setItem("selectedTranslation", id);
@@ -49,16 +50,15 @@ export function TranslationProvider({ children }: { children: React.ReactNode })
 
   const selectedTranslation = TRANSLATION_OPTIONS.find((t) => t.id === selectedTranslationId) || TRANSLATION_OPTIONS[0];
 
-  const fetchSurahTranslations = async (surahId: number) => {
+  const fetchSurahTranslations = useCallback(async (surahId: number) => {
     const cacheKey = `${selectedTranslationId}_${surahId}`;
-    if (translationsCache[cacheKey]) return; // Already cached
+    if (cacheRef.current[cacheKey]) return;
+
+    const resourceId = selectedTranslation.resourceId;
+    if (resourceId === 0) return;
 
     setIsLoading(true);
     try {
-      const resourceId = selectedTranslation.resourceId;
-      if (resourceId === 0) return; // "none" option
-      
-      // Fetch specifically for this chapter to minimize payload, but ensure we get all verses (up to 300 to cover Baqarah)
       const res = await fetch(`https://api.quran.com/api/v4/verses/by_chapter/${surahId}?translations=${resourceId}&per_page=300`);
       if (res.ok) {
         const data = await res.json();
@@ -66,10 +66,11 @@ export function TranslationProvider({ children }: { children: React.ReactNode })
         if (data.verses) {
           data.verses.forEach((v: any) => {
             if (v.translations && v.translations.length > 0) {
-              map[v.verse_key] = v.translations[0].text.replace(/<[^>]+>/g, ''); // strip HTML
+              map[v.verse_key] = v.translations[0].text.replace(/<[^>]+>/g, "");
             }
           });
         }
+        cacheRef.current[cacheKey] = map;
         setTranslationsCache((prev) => ({ ...prev, [cacheKey]: map }));
       }
     } catch (error) {
@@ -77,18 +78,18 @@ export function TranslationProvider({ children }: { children: React.ReactNode })
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [selectedTranslationId, selectedTranslation.resourceId]);
 
-  const getTranslation = (surahId: number, ayahId: number, fallback: string) => {
+  const getTranslation = useCallback((surahId: number, ayahId: number, fallback: string) => {
     if (selectedTranslationId === "none") return "";
-    
+
     const cacheKey = `${selectedTranslationId}_${surahId}`;
     if (translationsCache[cacheKey]) {
       const verseKey = `${surahId}:${ayahId}`;
       return translationsCache[cacheKey][verseKey] || fallback;
     }
-    return fallback; // Return original database text (which is Elmalili currently) until loaded
-  };
+    return fallback;
+  }, [selectedTranslationId, translationsCache]);
 
   return (
     <TranslationContext.Provider

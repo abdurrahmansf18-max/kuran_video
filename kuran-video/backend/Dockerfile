@@ -1,13 +1,20 @@
-FROM python:3.10-slim-bullseye
+FROM python:3.10-slim-bookworm
 
 WORKDIR /app
 
-# Install system dependencies for psycopg2 and aeneas
-RUN apt-get update && apt-get install -y libpq-dev gcc python3-dev libespeak-dev espeak-ng-espeak ffmpeg
+# Install system dependencies for psycopg2, audio processing, and ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq-dev \
+    gcc \
+    python3-dev \
+    libespeak-dev \
+    espeak-ng-espeak \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir numpy==1.26.4
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
 
 COPY . .
 
